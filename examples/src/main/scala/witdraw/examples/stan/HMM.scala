@@ -263,12 +263,11 @@ object HMM:
     println(
       f"NUTS divergences: ${chain.numDivergent} / ${chain.size}"
     )
-    // the model's result at each draw
-    val samples = chain.samples
+    // the model's results at all draws, stacked field by field along Draw
+    val samples = chain.samples.stacked
 
-    trait Draw derives Label
-    val muMean = stack(samples.map(_.mu), Axis[Draw]).mean(Axis[Draw])
-    val sigmaMean = stack(samples.map(_.sigma), Axis[Draw]).mean
+    val muMean = samples.mu.mean(Axis[Draw])
+    val sigmaMean = samples.sigma.mean
     println(
       s"mu:    $muMean   (true ${params.mu})"
     )

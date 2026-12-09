@@ -9,11 +9,11 @@ import me.shadaj.scalapy.py.SeqConverters
 
 /** Convergence diagnostics for several [[Chain]]s.
   *
-  * Each takes the draws of one quantity, e.g. a site, per chain, and returns
-  * one value per element of the quantity:
+  * Each takes the draws of one quantity, e.g. a site, per chain, stacked along
+  * [[Draw]], and returns one value per element of the quantity:
   * {{{
-  * val beta = chains.map(_.samples.map(_.beta))   // from the model's result
-  * val rhat = Diagnostics.rhat(beta)               // like beta
+  * val beta = chains.map(_.samples.map(_.beta).stacked)   // each a Tensor2[Draw, Feature, Float32]
+  * val rhat = Diagnostics.rhat(beta)        // a Tensor1[Feature, Float32]
   * val ess = Diagnostics.ess(beta)
   * }}}
   */
@@ -29,10 +29,10 @@ object Diagnostics:
     * the last draw is left out.
     */
   def rhat[T <: Tuple: Labels](
-      chains: Seq[Seq[Tensor[T, Float32]]]
+      chains: Seq[Tensor[Draw *: T, Float32]]
   ): Tensor[T, Float32] =
     val draws = stacked(chains)
-    val numDraws = chains.head.size
+    val numDraws = shapeOf(draws)(1)
     require(numDraws >= 4, s"rhat needs at least 4 draws per chain, but got $numDraws")
     val half = numDraws / 2
     val elementShape = shapeOf(draws).drop(2)
@@ -53,24 +53,21 @@ object Diagnostics:
     * draws are worth, for estimating the mean.
     */
   def ess[T <: Tuple: Labels](
-      chains: Seq[Seq[Tensor[T, Float32]]]
+      chains: Seq[Tensor[Draw *: T, Float32]]
   ): Tensor[T, Float32] =
     val draws = stacked(chains)
-    val numDraws = chains.head.size
+    val numDraws = shapeOf(draws)(1)
     require(numDraws >= 2, s"ess needs at least 2 draws per chain, but got $numDraws")
     val value = py.module("blackjax.diagnostics").effective_sample_size(draws)
     result(value, shapeOf(draws).drop(2))
 
   /** The draws as one array, with a chain and a draw axis in front. */
-  private def stacked[T <: Tuple: Labels](
-      chains: Seq[Seq[Tensor[T, Float32]]]
-  ): py.Dynamic =
+  private def stacked[T <: Tuple: Labels](chains: Seq[Tensor[Draw *: T, Float32]]): py.Dynamic =
     require(chains.nonEmpty, "no chains given")
-    val sizes = chains.map(_.size).distinct
+    val sizes = chains.map(_.shape.dimensions.head).distinct
     require(sizes.size == 1, s"all chains must have the same number of draws, but have ${sizes.mkString(", ")}")
-    val jnp = py.module("jax.numpy")
-    val tree = TensorTree[Tensor[T, Float32]]
-    jnp.stack(chains.map(c => jnp.stack(c.map(tree.toPyTree(_)).toPythonProxy)).toPythonProxy)
+    val tree = TensorTree[Tensor[Draw *: T, Float32]]
+    py.module("jax.numpy").stack(chains.map(tree.toPyTree(_)).toPythonProxy)
 
   /** The diagnostic with the shape of one element, which BlackJax may have
     * squeezed.

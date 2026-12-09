@@ -119,7 +119,7 @@ class NUTSSuite extends munit.FunSuite:
     val chains = runs.map(_._2)
     assertEquals(chains.map(_.size), Seq(1000, 1000, 1000, 1000))
     val samples = chains.map(_.samples)
-    for (name, draws) <- Seq("narrow" -> samples.map(_.map(_.narrow)), "wide" -> samples.map(_.map(_.wide))) do
+    for (name, draws) <- Seq("narrow" -> samples.map(_.map(_.narrow).stacked), "wide" -> samples.map(_.map(_.wide).stacked)) do
       val rhat = Diagnostics.rhat(draws).item
       val ess = Diagnostics.ess(draws).item
       assert(rhat < 1.02, s"rhat of $name: $rhat")

@@ -160,24 +160,79 @@ val priorPredictive = ForwardSampler.sample(priorKey, 5)(model(xData))
 ```
 
 `ForwardSampler.sample` runs the model 5 times, each with its own key split
-from `priorKey`; `ForwardSampler.run(key)(model)` runs it once.
+from `priorKey`; `ForwardSampler.run(key)(model)` runs it once. It gives a
+sequence of the model's results, one named tuple per draw; the 5 runs are one
+vectorised run of the model. To read the draws together, `stacked` stacks them
+along an axis `Draw`, field by field: `priorPredictive.stacked.y` is a
+`Tensor2[Draw, Sample, Float32]`. A single quantity can be stacked on its own,
+as in `priorPredictive.map(_.y).stacked`.
 
 The `y` values on their own are draws from the *prior predictive* distribution
 $p(y \mid x)$: what the model expects data to look like before seeing any.
 (Ignoring variables in draws from a joint distribution gives draws from the
 marginal distribution of the rest.)
 
-Each sample is a named tuple, so we can print a short summary of each:
+Stacked, the draws of each quantity can be printed side by side, and reduced
+over the samples of each draw:
 
 ```scala
-priorPredictive.foreach { s =>
-  println(f"alpha=${s.alpha.item}%7.2f  sigma=${s.sigma.item}%7.2f  mean(y)=${s.y.mean.item}%8.2f")
-}
-// alpha=   4.95  sigma=  73.70  mean(y)=    2.62
-// alpha=  18.57  sigma=   2.84  mean(y)=   18.30
-// alpha=  -5.67  sigma=   2.53  mean(y)=   -4.97
-// alpha=   6.84  sigma=  11.85  mean(y)=    7.63
-// alpha=   9.57  sigma=   2.96  mean(y)=   10.11
+val prior = priorPredictive.stacked
+// prior: NamedTuple[Tuple4["alpha", "beta", "sigma", "y"], *:[Tensor[*:[Draw, EmptyTuple], Float32], *:[Tensor[*:[Draw, Tuple1[Feature]], Float32], *:[Tensor[*:[Draw, EmptyTuple], Float32], *:[Tensor[*:[Draw, Tuple1[Sample]], Float32], EmptyTuple]]]]] = (
+//   [ 4.948294  18.574047  -5.672782   6.8401365  9.571086 ],
+//   [[ -1.2888534   -7.7307854 ]
+//  [-20.063835    -0.15109101]
+//  [  1.7018878   10.334023  ]
+//  [  8.478633    16.755056  ]
+//  [ 13.604801     2.0139322 ]],
+//   [73.69982    2.843451   2.526843  11.84536    2.9637825],
+//   [[ 1.22760220e+01 -7.73354950e+01 -7.51111374e+01  2.65737286e+01
+//    6.73858948e+01 -4.39240303e+01  3.48905849e+00  6.04104767e+01
+//   -1.15327120e+01  6.72859726e+01 -2.47474384e+01 -3.14193325e+01
+//    2.15473347e+01 -2.85139313e+01  9.02286224e+01 -7.90387344e+01
+//   -6.19539528e+01 -4.05510941e+01  3.44715118e+01  2.50836353e+01
+//    8.26278381e+01  2.03412056e+00 -1.21944847e+01 -5.22162247e+00
+//    4.97406387e+00 -3.54371109e+01  1.17046402e+02  7.08818512e+01
+//   -6.08153419e+01  7.55560913e+01 -1.52721815e+01  1.89588470e+01
+//   -1.89648418e+01  5.32361317e+00 -6.65193024e+01  2.03411522e+01
+//    1.26105858e+02  1.72638336e+02 -3.74873657e+01 -1.78761444e+01
+//   -6.25159492e+01 -4.74768486e+01  2.74114761e+01 -8.04838943e+01
+//    2.15360661e+01  2.14786196e+00  3.93402405e+01  8.72843933e+01
+//    1.86067181e+01 -7.65590897e+01  3.11667900e+01 -4.28628159e+01
+//    2.27883720e+00  6.57254181e+01  1.08382233e+02  6.93404236e+01
+//    6.98944016e+01  6.19235382e+01 -4.86716690e+01  7.75582170e+00
+//   -6.49045486e+01 -9.29506683e+01  1.20192909e+02  1.02120895e+02
+//    6.46153259e+01 -2.59397335e+01  4.01309357e+01 -2.88595057e+00
+//    6.13176651e+01 -5.24285240e+01  8.00804329e+00 -8.82549515e+01
+//    1.09433380e+02  1.14807777e+02  4.41018028e+01 -9.98404770e+01
+//   -1.14697586e+02 -9.50241280e+00  3.73097763e+01 -1.10714855e+01
+//   -4.91526604e+01  3.38223839e+00 -7.89682083e+01 -1.30127144e+00
+//   -2.52710171e+01  1.13537811e+02 -4.41173935e+01 -5.74051971e+01
+//    4.08672867e+01  3.69353175e+00  8.57410431e+01 -8.42028198e+01
+//   -1.33470398e+02  5.32372437e+01 -5.10180206e+01 -2.32596245e+01
+//   -9.88523102e+00 -1.40241486e+02 -8.21511078e+01 -1.31573524e+01]
+//  [ 2.14094086e+01 -6.89684963e+00  1.52637415e+01  2.12973833e+00
+//    5.48661156e+01  1.19176044e+01 -1.72870884e+01  2.63700142e+01
+//    1.97971420e+01  3.64018250e+01  6.17303429e+01  3.27251816e+01
+//    1.76887150e+01 -1.84249668e+01 -6.48900700e+00  1.41288824e+01
+//   -1.21602714e-01  3.34246368e+01  2.83994789e+01  4.03726578e+01
+//    1.28368311e+01  2.44773788e+01  1.18250198e+01  2.82756653e+01
+//    1.39394894e+01  2.12487240e+01  2.16941814e+01 -1.56242228e+00
+//    1.68289375e+01  1.54028721e+01 -1.81883125e+01  1.96537418e+01
+//   -7.27495289e+00  6.54274445e+01  8.77479553e+00  1.20484471e+00
+//    1.67759895e+01  6.29522038e+00  1.83339157e+01  2.47964039e+01
+//    2.97893066e+01  4.01276779e+01  4.25016899e+01  1.12382011e+01
+//    1.07551298e+01  2.31383705e+00  4.01383162e-01  1.42785912e+01
+//    3.60631027e+01  3.15070114e+01  3.05380402e+01  1.83746109e+01
+//    5.49125195e+00  2.36304245e+01  1.55085812e+01 -2.39526443e+01
+//    3.09669895e+01 -1.53942070e+01  2.51996460e+01  1.95068665e+01
+//   -1.98058376e+01  6.59816208e+01  4.48159065e+01  5.72192383e+01
+// ...
+println(s"alpha:   ${prior.alpha}")
+// alpha:   [ 4.948294  18.574047  -5.672782   6.8401365  9.571086 ]
+println(s"sigma:   ${prior.sigma}")
+// sigma:   [73.69982    2.843451   2.526843  11.84536    2.9637825]
+println(s"mean(y): ${prior.y.mean(Axis[Sample])}")
+// mean(y): [ 2.6196764 18.299952  -4.9651318  7.6263695 10.114494 ]
 ```
 
 The spread of these draws shows how vague our priors are.
@@ -196,14 +251,61 @@ val withFixedSigma =
 ```
 
 ```scala
-withFixedSigma.foreach { s =>
-  println(f"sigma=${s.sigma.item}%4.2f  mean(y)=${s.y.mean.item}%8.2f")
-}
-// sigma=1.00  mean(y)=    3.41
-// sigma=1.00  mean(y)=   -0.97
-// sigma=1.00  mean(y)=   21.99
-// sigma=1.00  mean(y)=    0.07
-// sigma=1.00  mean(y)=  -10.59
+val fixed = withFixedSigma.stacked
+// fixed: NamedTuple[Tuple4["alpha", "beta", "sigma", "y"], *:[Tensor[*:[Draw, EmptyTuple], Float32], *:[Tensor[*:[Draw, Tuple1[Feature]], Float32], *:[Tensor[*:[Draw, EmptyTuple], Float32], *:[Tensor[*:[Draw, Tuple1[Sample]], Float32], EmptyTuple]]]]] = (
+//   [ 3.5651138e+00  1.8374791e-02  2.3408831e+01  6.7704904e-01
+//  -1.0144854e+01],
+//   [[-11.895989    2.1328435]
+//  [-11.088266   -5.6470566]
+//  [-19.724977   -7.0972176]
+//  [-22.652376    1.2591158]
+//  [-12.875806   -2.1568754]],
+//   [1. 1. 1. 1. 1.],
+//   [[  1.1838485  -10.156672    -2.2436764   -6.078116    28.219313
+//     0.65822697 -14.594513     2.4720922    6.4226794   16.888083
+//    29.557274    15.099695     2.03506    -17.68033    -18.1248
+//     3.936785    -8.8785925   13.679874     5.3904057   20.528677
+//    -3.0036201    8.10373     -0.7545511    4.3339767    4.322262
+//     9.8534565   10.905566    -5.2833424    5.6842284   -0.07789588
+//   -13.171009     0.13733375 -12.818478    32.71595      4.5405545
+//    -5.71468     -0.2893437   -3.2152119    0.5796212    6.5418406
+//    16.450006    16.479769    16.005375     8.037603    -0.89902246
+//   -10.076931    -6.300754     2.1414285   16.316513    12.297388
+//    10.542797     5.2129083   -5.3071494    0.37215415   2.8636703
+//   -22.928402     6.893876   -17.334042    10.99585      2.236876
+//   -17.446161    30.192743    14.910072    22.503029    -7.8423023
+//    -2.911176   -19.069122    -7.537953     4.804157    -4.214793
+//     7.994183    17.169197    -4.0075836  -15.963628    -4.5536137
+//     2.0216231   17.834736    15.738427    17.292322    10.163449
+//    -3.474308    -8.328117    -1.1513256    3.3935275    1.01802
+//    -2.1076221    4.1316934    0.45096904  10.953272   -10.560752
+//     8.991127    22.183947    10.730617    13.298996    23.583801
+//    -1.8144451  -14.537008     1.2685517   12.875308    17.445549  ]
+//  [  1.3744597  -15.698156    -5.1867967   -1.7521597   17.974463
+//    -1.639986   -19.988832     3.5528834   -3.5847547    1.2041392
+//    22.125309     0.3851161   -7.907052   -24.116076    -3.2349331
+//     0.75095934 -12.970289     2.729558     5.459166    11.470417
+//     2.689467   -10.201876    -4.855287     7.006451    -5.052409
+//   -11.635599    -8.130947   -13.780959     0.75869113   4.635978
+//   -28.77468      5.6198273  -14.679713    20.036512   -16.618896
+//   -13.756373     9.220773    -7.154554     5.8995147    5.983763
+//    -9.181645     7.7264256   15.943463   -10.598917    -3.5045686
+//    -7.0680428   -6.6226783   -4.83488      5.1106486    3.9013329
+//     0.7427889   -0.88546646  -6.504259     6.647815   -12.891598
+//   -22.750467    11.47448    -17.97064      3.6679373    5.761132
+//   -21.563745    26.545782    28.452618    24.74761      1.8711865
+//     3.887319    -3.946648    -8.848664    -4.908062   -12.630961
+//     5.0039806    7.5849032   -1.849453   -10.51777     -4.870602
+//    -1.503234     4.4914675   -3.7967458   20.754803    -0.35620463
+//    -0.61683345  -6.6075463   -6.684007   -17.413914    -6.2093935
+//    -7.2864695    1.2296019  -10.589653    -8.425272   -11.446403
+//     5.948598    20.35011     12.928615    18.836771    14.423309
+//    -9.497226   -19.517666     2.2968886   10.831744    15.958454  ]
+// ...
+println(s"sigma:   ${fixed.sigma}")
+// sigma:   [1. 1. 1. 1. 1.]
+println(s"mean(y): ${fixed.y.mean(Axis[Sample])}")
+// mean(y): [  3.41135     -0.9662272   21.990723     0.06789482 -10.584734  ]
 ```
 
 These are draws from the conditional distribution
@@ -319,9 +421,9 @@ $\beta = 0$, $\sigma = 1$, which explain the data much worse:
 
 ```scala
 logJoint(0.5f, Array(-1.5f, 2.0f), 0.8f)
-// res3: Float = -122.983185F
+// res6: Float = -122.983185F
 logJoint(0f, Array(0f, 0f), 1f)
-// res4: Float = -446.39734F
+// res7: Float = -446.39734F
 ```
 
 ### Finding the parameters: `Latent`
@@ -336,7 +438,7 @@ val latent = Latent.discover:
 
 ```scala
 latent.sites.map(_.name)
-// res5: Seq[String] = Vector("Alpha", "Beta", "Sigma")
+// res8: Seq[String] = Vector("Alpha", "Beta", "Sigma")
 ```
 
 `latent.logDensity` is then the function above. Its argument has the type
@@ -367,14 +469,23 @@ has tuning parameters, which `NUTS.adapt` sets in a warmup phase. The warmup
 also moves the chain away from its starting point, so no draws need to be
 discarded afterwards: `adapted.sample` continues where the warmup ended, and
 returns the chain; `samples` gives the model's result at each draw, the same
-named tuple as the prior predictive draws above.
+named tuple as the prior predictive draws above. Stacked, `posterior.beta` is
+a `Tensor2[Draw, Feature, Float32]`: the draws $\beta^{(s)}$ of the posterior.
 
 ```scala
 val (warmupKey, sampleKey) = nutsKey.split2()
 val adapted = NUTS.adapt(latent, warmupKey, latent.init, numSteps = 1000)
 val nSamples = 2000
 val nutsChain = adapted.sample(sampleKey, nSamples)
-val samples = nutsChain.samples
+val posterior = nutsChain.samples.stacked
+```
+
+An expectation under the posterior is estimated by the average over the draws,
+e.g. the posterior mean of $\beta$, $\frac{1}{S}\sum_s \beta^{(s)}$:
+
+```scala
+posterior.beta.mean(Axis[Draw])
+// res9: Tensor[Tuple1[Feature], Float32] = [-1.4950398  1.9781525]
 ```
 
 ### Checking the result
@@ -481,16 +592,15 @@ $p(y_\text{rep} \mid y_\text{obs}, x)$.
 No new machinery is needed: this is the same model, the same `observe` and the
 same `ForwardSampler` as in the prior predictive check. Only the values we fix
 are different. Fixing the parameters is plain conditioning here, because they
-are drawn before $y$. We use every tenth draw of the chain:
+are drawn before $y$. Given the chain, `ForwardSampler.sample` runs the model
+once for each of its draws; the function gets the model's result at the draw,
+and the runs are one vectorised run, as before:
 
 ```scala
-val thinned = samples.grouped(10).map(_.head).toSeq
-val replicated = replicateKey.split(thinned.size).zip(thinned).map { (key, s) =>
-  ForwardSampler.run(key):
+val replicated =
+  ForwardSampler.sample(replicateKey, nutsChain): s =>
     observe(Alpha := s.alpha, Beta := s.beta, Sigma := s.sigma):
       model(xData)
-  .y
-}
 ```
 
 A *posterior predictive check* compares the replicated data sets with the
@@ -507,14 +617,15 @@ As for the posterior mean, the fraction of replications for which this holds
 estimates this probability:
 
 ```scala
-val replicatedSd = replicated.map(_.std.item)
+val replicatedSd = replicated.stacked.y.std(Axis[Sample])
 ```
 
 ```scala
 val observedSd = yData.std.item
 // observedSd: Float = 2.5595632F
-val pValue = replicatedSd.count(_ > observedSd).toFloat / replicatedSd.size
-// pValue: Float = 0.56F
+val pValue =
+  (replicatedSd > Tensor.like(replicatedSd).fill(observedSd)).asFloat32.mean.item
+// pValue: Float = 0.503F
 ```
 
 A value close to 0 or 1 would mean that the observed spread is unusual under
@@ -593,7 +704,7 @@ def logDensityAtTruth(m: ProbProg[Any]): Float =
   .item
 
 (logDensityAtTruth(model(xData)), logDensityAtTruth(regression(xData, prior(nFeatures))))
-// res9: Tuple2[Float, Float] = (-122.983185F, -122.983185F)
+// res13: Tuple2[Float, Float] = (-122.983185F, -122.983185F)
 ```
 
 Because the prior is a parameter of `regression`, trying a different prior
@@ -639,5 +750,5 @@ each has a direct counterpart in the code:
 | $\theta \mapsto \log p(\theta, y_\text{obs} \mid x)$, the log posterior up to a constant | `latent.logDensity`, with `latent = Latent.discover(observe(Y := yData)(model(xData)))` |
 | Draws $\theta^{(s)} \sim p(\theta \mid y_\text{obs}, x)$ | `NUTS.adapt(latent, …).sample(…).samples` |
 | Posterior means, standard deviations, credible intervals | `summary(chains)(…)` |
-| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler` with `observe` of each posterior draw |
+| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain)(s => observe(Alpha := s.alpha, …)(model(xData)))` |
 | Prior times likelihood, $p(\theta)\, p(y \mid \theta, x)$ | `regression(xData, prior(nFeatures))`, which runs `prior`, then `likelihood` |

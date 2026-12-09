@@ -34,16 +34,14 @@ object WaterLandExample:
     val numTosses = 9
     val waterCountData = Tensor0(6)
 
-    trait Sample derives Label
-
     // one key for each random step, so that they do not share randomness
     val Seq(priorKey, warmupKey, sampleKey, predictiveKey) = Key(42).split(4)
 
     val samples = ForwardSampler.sample(priorKey, 1000):
       model(numTosses)
 
-    val priorSamples = samples.map(_.waterProp)
-    val priorPredictiveSamples = samples.map(_.waterCount)
+    // stacked field by field along Draw: each a Tensor1[Draw, ...]
+    val prior = samples.stacked
 
     def conditioned(using ProbContext) =
       observe(WaterCount := waterCountData)(model(numTosses))
@@ -64,31 +62,31 @@ object WaterLandExample:
       yield Future(blocking(adapted.sample(key, nSamples)))
     val chains = Await.result(Future.sequence(runs), Duration.Inf)
 
-    // the model's result at each draw, as for the prior samples
-    val posterior = chains.flatMap(_.samples)
-    val posteriorSamples = posterior.map(_.waterProp)
+    // the model's result at each draw of all chains, as for the prior samples
+    val posterior = chains.flatMap(_.samples).stacked
 
     // Posterior predictive check: the model run forward, with the parameters
     // of each posterior draw
-    val posteriorPredictiveSamples =
-      posterior.zip(predictiveKey.split(posterior.size)).map: (s, key) =>
-        ForwardSampler.run(key):
-          observe(WaterProp := s.waterProp)(model(numTosses))
+    val posteriorPredictive = predictiveKey
+      .split(chains.size)
+      .zip(chains)
+      .flatMap((key, chain) => ForwardSampler.sample(key, chain)(s => observe(WaterProp := s.waterProp)(model(numTosses))))
+      .stacked
 
-    def histogram(values: Seq[Tensor0[Float32]], title: String) =
-      histogramPlot(stack(values, Axis[Sample]), _.title := title)
+    def histogram(values: Tensor1[Draw, Float32], title: String) =
+      histogramPlot(values, _.title := title)
     display(
       grid(
         Seq(
           Seq(
-            histogram(priorSamples, "prior samples"),
+            histogram(prior.waterProp, "prior samples"),
             histogram(
-              priorPredictiveSamples.map(_.asFloat32),
+              prior.waterCount.asFloat32,
               "prior predictive samples"
             ),
-            histogram(posteriorSamples, "posterior samples"),
+            histogram(posterior.waterProp, "posterior samples"),
             histogram(
-              posteriorPredictiveSamples.map(_.waterCount.asFloat32),
+              posteriorPredictive.waterCount.asFloat32,
               s"posterior predictive samples (observed: ${waterCountData.item})"
             )
           ),

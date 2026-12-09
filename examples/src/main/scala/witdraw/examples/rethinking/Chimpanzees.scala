@@ -7,6 +7,7 @@ import dimwit.stats.Normal
 import dimwit.stats.Uniform
 import viz.macros.BoolField
 import witdraw.Latent
+import witdraw.stacked
 import witdraw.ProbContext
 import witdraw.Site
 import witdraw.observe
@@ -137,48 +138,41 @@ object Chimpanzees:
     println(f"NUTS adapted step size: ${adapted.stepSize}%.3f")
     val chain = adapted.sample(sampleKey, nSamples)
     println(s"NUTS divergences: ${chain.numDivergent} / $nSamples")
-    // the model's result at each draw
-    val samples = chain.samples
-    for (name, values) <- List(
-        "populationIntercept" -> samples.map(_.populationIntercept),
-        "prosocialEffect" -> samples.map(_.prosocialEffect),
-        "partnerEffect" -> samples.map(_.partnerEffect),
-        "chimpVariability" -> samples.map(_.chimpVariability)
+    // the model's results at all draws, stacked field by field along Draw
+    val samples = chain.samples.stacked
+    for (name, draws) <- List(
+        "populationIntercept" -> samples.populationIntercept,
+        "prosocialEffect" -> samples.prosocialEffect,
+        "partnerEffect" -> samples.partnerEffect,
+        "chimpVariability" -> samples.chimpVariability
       )
     do
-      val draws = stack(values, Axis[Trial])
       println(
         f"$name%-20s mean ${draws.mean.item}%7.3f  sd ${draws.std.item}%6.3f"
       )
 
     // val pChimpIntercept =
     //   Plotting.plotHistogram(
-    //     stack(samples.map(_.chimpIntercept), Axis[Trial]),
+    //     samples.chimpIntercept,
     //     title = Some("Posterior of chimpIntercept")
     //   )
     val pProsocialEffect =
       histogramPlot(
-        stack(samples.map(_.prosocialEffect), Axis[Trial]),
+        samples.prosocialEffect,
         _.title := "Posterior of prosocialEffect"
       )
     val pPartnerEffect =
       histogramPlot(
-        stack(samples.map(_.partnerEffect), Axis[Trial]),
+        samples.partnerEffect,
         _.title := "Posterior of partnerEffect"
       )
 
     val chimp0Plot = histogramPlot(
-      stack(
-        samples.map(_.chimpIntercept.select(Axis[Chimp].at(0))),
-        Axis[Trial]
-      ),
+      samples.chimpIntercept.select(Axis[Chimp].at(0)),
       _.title := "Posterior of chimpIntercept[0]"
     )
     val chimp1Plot = histogramPlot(
-      stack(
-        samples.map(_.chimpIntercept.select(Axis[Chimp].at(1))),
-        Axis[Trial]
-      ),
+      samples.chimpIntercept.select(Axis[Chimp].at(1)),
       _.title := "Posterior of chimpIntercept[1]"
     )
     val allPlots = grid(

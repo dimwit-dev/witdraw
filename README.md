@@ -67,7 +67,7 @@ val latent = Latent.discover:
   observe(Y := yData)(model(xData))
 val chain = NUTS.adapt(latent, Key(1), latent.init).sample(Key(2), 2000)
 
-chain.samples.map(_.sigma)   // posterior draws of sigma
+chain.samples.map(_.sigma).stacked   // posterior draws of sigma, a Tensor1[Draw, Float32]
 println(summary(Seq(chain))(s => (alpha = s.alpha, beta = s.beta, sigma = s.sigma)))
 ```
 

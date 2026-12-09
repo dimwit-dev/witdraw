@@ -15,8 +15,7 @@ class DiagnosticsSuite extends munit.FunSuite:
     */
   def normalChains(numChains: Int, numDraws: Int, key: Key)(offset: Int => Float) =
     key.split(numChains).zipWithIndex.map: (k, c) =>
-      val draws = Normal.standardNormal(Shape(Axis[K] -> numDraws)).sample(k).toArray
-      draws.toSeq.map(d => Tensor0(d + offset(c)))
+      Normal.standardNormal(Shape(Axis[Draw] -> numDraws)).sample(k) +! Tensor0(offset(c))
 
   test("rhat is close to 1 for chains of the same distribution"):
     val chains = normalChains(4, 1000, Key(1))(_ => 0f)
@@ -28,7 +27,7 @@ class DiagnosticsSuite extends munit.FunSuite:
     assert(rhat > 2, s"rhat $rhat")
 
   test("rhat detects a single chain that drifts"):
-    val drifting = (0 until 1000).map(i => Tensor0(i / 100f))
+    val drifting = Tensor1(Axis[Draw]).fromArray(Array.tabulate(1000)(_ / 100f))
     val rhat = Diagnostics.rhat(Seq(drifting)).item
     assert(rhat > 1.5, s"rhat $rhat")
 
@@ -40,13 +39,13 @@ class DiagnosticsSuite extends munit.FunSuite:
   test("ess is small for strongly correlated draws"):
     // a random walk: each draw is the last one plus a little noise
     val noise = Normal.standardNormal(Shape(Axis[K] -> 1000)).sample(Key(4)).toArray
-    val walk = noise.scanLeft(0f)(_ + _).tail.toSeq.map(Tensor0(_))
+    val walk = Tensor1(Axis[Draw]).fromArray(noise.scanLeft(0f)(_ + _).tail)
     val ess = Diagnostics.ess(Seq(walk)).item
     assert(ess < 50, s"ess $ess")
 
   test("the diagnostics keep the shape of the quantity, also for axes of size 1"):
     val chains = Seq.fill(2)(
-      (0 until 10).map(i => Tensor1(Axis[K]).fromArray(Array(i.toFloat)))
+      Tensor2(Axis[Draw], Axis[K]).fromArray(Array.tabulate(10)(i => Array(i.toFloat)))
     )
     assertEquals(Diagnostics.rhat(chains).shape, Shape(Axis[K] -> 1))
     assertEquals(Diagnostics.ess(chains).shape, Shape(Axis[K] -> 1))

@@ -141,13 +141,14 @@ sealed abstract class Latent private (
     * the sites summed out, drawn from their posterior given the parameters.
     * Read it as a draw of a chain: `chain.samples` gives the model's results.
     */
-  final class Draw private[Latent] (
-      val params: Params,
-      private[Latent] val combination: Tensor0[Int32]
+  final case class Draw private[Latent] (
+      params: Params,
+      private[Latent] combination: Tensor0[Int32]
   )
 
   object Draw:
     given ModelResult[Draw, Result] = resultOf(_)
+    given TensorTree[Draw] = TensorTree.derived
 
   /** The model's result at a completed draw. */
   def resultOf(draw: Draw): Result =

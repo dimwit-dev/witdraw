@@ -30,7 +30,7 @@ object LaplaceState:
   * {{{
   * val laplace = Laplace(latent)
   * val samples = laplace.sample(key, latent.init, 2000).samples
-  * samples.map(_.sigma)
+  * samples.map(_.sigma).stacked   // a Tensor1[Draw, Float32]
   * }}}
   *
   * `init` does the expensive part: it finds the mode, and computes and inverts

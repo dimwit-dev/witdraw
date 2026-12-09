@@ -76,7 +76,7 @@ object TracePlot:
 
     val (rhat, ess) =
       if diagnostics && numDraws >= 4 then
-        (Some(flat(Diagnostics.rhat(chains))), Some(flat(Diagnostics.ess(chains))))
+        (Some(flat(Diagnostics.rhat(draws.stacked))), Some(flat(Diagnostics.ess(draws.stacked))))
       else (None, None)
 
     val chainNames = chains.indices.map(c => s"chain $c")

@@ -47,8 +47,7 @@ class LKJSuite extends munit.FunSuite:
     val chain = adapted.sample(sampleKey, 1000)
     assertEquals(chain.numDivergent, 0)
     val a = eta - 1 + d / 2f
-    trait Draw derives Label
-    val stacked = stack(chain.samples, Axis[Draw])
+    val stacked = chain.samples.stacked
     val means = stacked.mean(Axis[Draw])
     val variances = (stacked -! means).pow(2f).mean(Axis[Draw])
     for (i, j) <- Seq((1, 0), (2, 0), (2, 1)) do

@@ -216,12 +216,9 @@ object Mixture:
     println(
       f"NUTS divergences: ${chain.numDivergent} / ${chain.size}"
     )
-    // the model's result at each draw
-    val samples = chain.samples
+    // the model's results at all draws, stacked field by field along Draw
+    val samples = chain.samples.stacked
 
-    trait Draw derives Label
-    def postMean(values: Seq[Tensor1[Comp, Float32]]) =
-      stack(values, Axis[Draw]).mean(Axis[Draw])
-    println(s"theta: ${postMean(samples.map(_.theta))}   (true ${params.theta})")
-    println(s"mu:    ${postMean(samples.map(_.mu))}   (true ${params.mu})")
-    println(s"sigma: ${postMean(samples.map(_.sigma))}   (true ${params.sigma})")
+    println(s"theta: ${samples.theta.mean(Axis[Draw])}   (true ${params.theta})")
+    println(s"mu:    ${samples.mu.mean(Axis[Draw])}   (true ${params.mu})")
+    println(s"sigma: ${samples.sigma.mean(Axis[Draw])}   (true ${params.sigma})")

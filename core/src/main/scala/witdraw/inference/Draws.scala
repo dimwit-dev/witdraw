@@ -4,7 +4,7 @@ import dimwit.*
 import dimwit.tensor.Labels
 import dimwit.tensortree.TensorTree
 
-import witdraw.{AxisNames, FieldNames}
+import witdraw.{AxisNames, Draw, FieldNames, stacked}
 
 /** The draws of one quantity: one sequence per chain, all of the same length.
   */
@@ -22,12 +22,15 @@ private[witdraw] final class Draws[T <: Tuple](
     s"all chains must have the same number of draws, but have ${chains.map(_.size).distinct.mkString(", ")}"
   )
 
+  /** The draws of each chain, stacked along [[Draw]]. */
+  lazy val stacked: Seq[Tensor[Draw *: T, Float32]] = chains.map(_.stacked)
+
   /** The draws as nested arrays: chain, draw, flattened element. They are
     * stacked into one tensor and read at once, as reading them draw by draw is
     * slow.
     */
   lazy val values: Seq[Seq[Array[Double]]] =
-    val all = Draws.flat(stack(chains.map(c => stack(c, Axis[Draws.Draw])), Axis[Draws.Chain]))
+    val all = Draws.flat(stack(stacked, Axis[Draws.Chain]))
     val numElements = all.length / (chains.size * numDraws)
     Seq.tabulate(chains.size, numDraws): (c, d) =>
       val start = (c * numDraws + d) * numElements
@@ -37,7 +40,6 @@ private[witdraw] final class Draws[T <: Tuple](
 
 private[witdraw] object Draws:
   trait Chain derives Label
-  trait Draw derives Label
 
   def flat[T <: Tuple: Labels](t: Tensor[T, Float32]): Array[Double] =
     t.flatten.toArray.map(_.toDouble)

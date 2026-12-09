@@ -253,7 +253,13 @@ long as the latent, whose log-density it refers to.
 A `Chain[P, I]` holds `(position, info)` pairs. `chain.samples` maps each
 position to the model's result through a `ModelResult[P, A]` given: for
 `latent.Params` it is `latent.result`, for a recovered `Draw` it is
-`latent.resultOf`. Several chains are a `Seq[Chain]`; running each in a
+`latent.resultOf`. Many draws are a `Seq` of the model's results, of any type;
+`ForwardSampler.sample` computes them in one vectorised run and splits the
+result, so its model's result needs a `TensorTree`. A quantity over all draws
+is stacked with `stacked`, along the axis `Draw`, e.g.
+`chain.samples.map(_.beta).stacked`; a `Seq` of named tuples of tensors is
+stacked field by field, e.g. `chain.samples.stacked.beta`; `Diagnostics` takes such stacked draws,
+one tensor per chain. Several chains are a `Seq[Chain]`; running each in a
 `Future` makes them run in parallel on the CPU. `Diagnostics` gives R-hat and
 ESS per site.
 
@@ -286,6 +292,7 @@ sample.
 | `marginalize` marks, `Latent` interprets | Marginalized sites stay conditionable by outer handlers | The summing is in the interpreter, not in a model transformation |
 | A model without sites summed out is the one-combination case | One code path for scoring and results | Plain models are scored through a `vmap` over an axis of size 1; no measurable slowdown in the test suite |
 | Posterior samples are model results | Prior and posterior read the same way, typed | `result` needs the model to return a `TensorTree` |
+| Many draws are a `Seq` of model results; `stacked` stacks a quantity along `Draw` | One rule for any result type, domain objects included; reductions over draws are tensor operations after `stacked` | Stacking is explicit, `samples.map(_.beta).stacked`; `ForwardSampler.sample` runs vectorised, so its model must be traceable |
 
 File map of `core/src/main/scala/witdraw`:
 

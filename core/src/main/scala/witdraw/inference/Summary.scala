@@ -79,10 +79,10 @@ object Summary:
   private def rows[T <: Tuple](draws: Draws[T], hdiProb: Double): Seq[Row] =
     given Labels[T] = draws.labels
     val rhat =
-      if draws.numDraws >= 4 then Draws.flat(Diagnostics.rhat(draws.chains))
+      if draws.numDraws >= 4 then Draws.flat(Diagnostics.rhat(draws.stacked))
       else Array.fill(draws.numElements)(Double.NaN)
     val ess =
-      if draws.numDraws >= 2 then Draws.flat(Diagnostics.ess(draws.chains))
+      if draws.numDraws >= 2 then Draws.flat(Diagnostics.ess(draws.stacked))
       else Array.fill(draws.numElements)(Double.NaN)
     draws.elementNames.zipWithIndex.map: (name, e) =>
       val all = draws.values.flatMap(_.map(_(e))).toArray

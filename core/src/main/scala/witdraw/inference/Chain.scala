@@ -20,7 +20,7 @@ import dimwit.*
   *
   * val latent = Latent.discover(observe(Y := yData)(model))
   * val chain = adapted.sample(key, 1000)
-  * chain.samples.map(_.mu)        // the posterior of mu
+  * chain.samples.map(_.mu).stacked   // the posterior of mu, a Tensor1[Draw, Float32]
   * chain.numDivergent             // the divergent transitions of NUTS
   * }}}
   * `samples` runs the model at every draw, so keep its result rather than
@@ -53,7 +53,9 @@ final class Chain[P, I](val draws: Seq[(P, I)]):
     */
   def positions: Seq[P] = draws.map(_._1)
 
-  /** The model's result at each draw. */
+  /** The model's result at each draw. To read a quantity over all draws,
+    * stack it: `samples.map(_.mu).stacked` is a `Tensor1[Draw, Float32]`.
+    */
   def samples[A](using model: ModelResult[P, A]): Seq[A] =
     positions.map(model.result)
 

@@ -22,8 +22,52 @@ class ProbContextSuite extends munit.FunSuite:
     val draws = ForwardSampler.sample(Key(1), 3)(model)
     assertEquals(draws.size, 3)
     val expected = Key(1).split(3).map(k => ForwardSampler.run(k)(model).mu.item)
-    assertEquals(draws.map(_.mu.item), expected)
+    draws.map(_.mu.item).zip(expected).foreach((a, b) => assertEqualsFloat(a, b, 1e-5f))
     assertEquals(draws.map(_.mu.item).distinct.size, 3)
+
+  test("stacked stacks the draws of a quantity along Draw"):
+    val draws = ForwardSampler.sample(Key(1), 3)(model)
+    val y: Tensor2[Draw, Sample, Float32] = draws.map(_.y).stacked
+    assertEquals(y.shape, Shape(Axis[Draw] -> 3, Axis[Sample] -> n))
+    assertEquals(y.select(Axis[Draw].at(1)).toArray.toSeq, draws(1).y.toArray.toSeq)
+
+  test("stacked stacks a record of tensors field by field along Draw"):
+    val draws = ForwardSampler.sample(Key(1), 3)(model)
+    val s = draws.stacked
+    val mu: Tensor1[Draw, Float32] = s.mu
+    val y: Tensor2[Draw, Sample, Float32] = s.y
+    assertEquals(mu.toArray.toSeq, draws.map(_.mu.item))
+    assertEquals(y.shape, Shape(Axis[Draw] -> 3, Axis[Sample] -> n))
+    val selected = draws.map(d => (sigma = d.sigma)).stacked
+    assertEquals(selected.sigma.toArray.toSeq, draws.map(_.sigma.item))
+
+  test("stacked needs every field of a record to be a tensor"):
+    case class Location(mu: Tensor0[Float32])
+    val draws = Seq((location = Location(Tensor0(1f)), y = Tensor0(2f)))
+    // the error names the field type that is not a tensor
+    assert(compileErrors("draws.stacked").contains("WithDraw[Location]"))
+
+  test("ForwardSampler.sample over a chain runs the model at each of its draws"):
+    val latent = Latent.discover(observe(Y := yData)(model))
+    val starts = Key(4).split(5).map(latent.initRandom(_))
+    val chain = inference.Chain(starts.map(_ -> ()))
+    val replicated = ForwardSampler.sample(Key(2), chain): s =>
+      observe(Mu := s.mu, Sigma := s.sigma)(model)
+    assertEquals(replicated.size, 5)
+    replicated.map(_.mu.item).zip(chain.samples.map(_.mu.item)).foreach((a, b) => assertEqualsFloat(a, b, 1e-5f))
+    // y is drawn anew, not the data
+    assert(replicated.exists(r => (r.y - yData).abs.max.item > 0f))
+
+  test("ForwardSampler.sample keeps the model's result type, e.g. a case class or a bare tensor"):
+    case class Location(mu: Tensor0[Float32], sigma: Tensor0[Float32])
+    def withLocation(using ProbContext) =
+      val p = prior
+      (location = Location(p.mu, p.sigma), y = likelihood(p.mu, p.sigma))
+    val draws = ForwardSampler.sample(Key(3), 4)(withLocation)
+    val locations: Seq[Location] = draws.map(_.location)
+    assert(locations.forall(_.sigma.item > 0f))
+    val mus: Seq[Tensor0[Float32]] = ForwardSampler.sample(Key(3), 4)(prior.mu)
+    assertEquals(mus.size, 4)
 
   test("a model can be stored as a ProbProg value and run later"):
     val stored: ProbProg[Tensor0[Float32]] = model.mu

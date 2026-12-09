@@ -138,8 +138,5 @@ object SamplingAlgorithm:
     )
     draws.as[Seq[py.Dynamic]]
 
-/** The axis of the draws in [[SamplingAlgorithm.sample]]. */
-private trait Draw derives Label
-
 /** The axis of one flattened draw in [[SamplingAlgorithm.sample]]. */
 private trait DrawElement derives Label

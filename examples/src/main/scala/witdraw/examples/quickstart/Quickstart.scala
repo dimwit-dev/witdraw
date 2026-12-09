@@ -63,12 +63,13 @@ object Quickstart:
 
     val priorPredictive = ForwardSampler.sample(priorKey, 5)(model(xData))
 
+    // one result per draw; stacked, each field has a Draw axis in front:
+    // prior.y is a Tensor2[Draw, Sample, Float32]
+    val prior = priorPredictive.stacked
     println("Prior predictive draws:")
-    priorPredictive.foreach { s =>
-      println(
-        f"alpha=${s.alpha.item}%7.2f  sigma=${s.sigma.item}%7.2f  mean(y)=${s.y.mean.item}%8.2f"
-      )
-    }
+    println(s"alpha:   ${prior.alpha}")
+    println(s"sigma:   ${prior.sigma}")
+    println(s"mean(y): ${prior.y.mean(Axis[Sample])}")
 
     // Fixing a variable: draws from p(alpha, beta, y | sigma = 1, x).
 
@@ -78,9 +79,9 @@ object Quickstart:
           model(xData)
 
     println("Draws with sigma fixed to 1:")
-    withFixedSigma.foreach { s =>
-      println(f"sigma=${s.sigma.item}%4.2f  mean(y)=${s.y.mean.item}%8.2f")
-    }
+    val fixed = withFixedSigma.stacked
+    println(s"sigma:   ${fixed.sigma}")
+    println(s"mean(y): ${fixed.y.mean(Axis[Sample])}")
 
     // Simulating data from known parameters: one draw from
     // p(y | alpha, beta, sigma, x) at the true values.
@@ -131,8 +132,9 @@ object Quickstart:
     val adapted = NUTS.adapt(latent, warmupKey, latent.init, numSteps = 1000)
     val nSamples = 2000
     val nutsChain = adapted.sample(sampleKey, nSamples)
-    // the model's result at each draw, as for the prior predictive draws
-    val samples = nutsChain.samples
+    // the model's result at each draw, stacked as for the prior predictive draws
+    val posterior = nutsChain.samples.stacked
+    println(s"posterior mean of beta: ${posterior.beta.mean(Axis[Draw])}")
 
     // Checking the result: posterior means, standard deviations and credible
     // intervals, estimated from the draws.
@@ -170,22 +172,18 @@ object Quickstart:
     )
 
     // Asking the posterior new questions: posterior predictive draws, by
-    // fixing the parameters to posterior draws and running forwards.
+    // fixing the parameters to each posterior draw and running forwards.
 
-    val thinned = samples.grouped(10).map(_.head).toSeq
     val replicated =
-      replicateKey.split(thinned.size).zip(thinned).map { (key, s) =>
-        ForwardSampler
-          .run(key):
-            observe(Alpha := s.alpha, Beta := s.beta, Sigma := s.sigma):
-              model(xData)
-          .y
-      }
+      ForwardSampler.sample(replicateKey, nutsChain): s =>
+        observe(Alpha := s.alpha, Beta := s.beta, Sigma := s.sigma):
+          model(xData)
 
     // posterior predictive check with T(y) = sd(y)
-    val replicatedSd = replicated.map(_.std.item)
+    val replicatedSd = replicated.stacked.y.std(Axis[Sample])
     val observedSd = yData.std.item
-    val pValue = replicatedSd.count(_ > observedSd).toFloat / replicatedSd.size
+    val pValue =
+      (replicatedSd > Tensor.like(replicatedSd).fill(observedSd)).asFloat32.mean.item
     println(
       f"sd of the data: $observedSd%.3f, posterior predictive p-value: $pValue%.2f"
     )

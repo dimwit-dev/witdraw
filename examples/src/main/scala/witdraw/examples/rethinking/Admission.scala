@@ -6,7 +6,7 @@ import io.github.quafadas.table.*
 import scala.NamedTuple.{Names, DropNames}
 import dimwit.stats.HalfCauchy
 import dimwit.stats.Distribution
-import witdraw.{Site, Support, SupportOf}
+import witdraw.{Draw, Site, Support, SupportOf, stacked}
 import dimwit.stats.Normal
 import dimwit.stats.MVNormal
 import dimwit.stats.Bernoulli
@@ -166,19 +166,17 @@ object AdmissionEx:
     println(f"NUTS adapted step size: ${adapted.stepSize}%.3f")
     val chain = adapted.sample(sampleKey, nSamples)
     println(s"NUTS divergences: ${chain.numDivergent} / $nSamples")
-    // the model's result at each draw
-    val samples = chain.samples
+    // the model's results at all draws, stacked field by field along Draw
+    val samples = chain.samples.stacked
 
-    trait Sample derives Label
-    def summary[T <: Tuple: Labels](draws: Seq[Tensor[T, Float32]]) =
-      val stacked = stack(draws, Axis[Sample])
-      (stacked.mean(Axis[Sample]), stacked.std(Axis[Sample]))
+    def summary[T <: Tuple: Labels](draws: Tensor[Draw *: T, Float32]) =
+      (draws.mean(Axis[Draw]), draws.std(Axis[Draw]))
 
-    val (alphaMean, alphaSd) = summary(samples.map(_.alpha))
-    val (betaMean, betaSd) = summary(samples.map(_.beta))
-    val (sigmaMean, _) = summary(samples.map(_.sigma))
-    val (rMean, _) = summary(samples.map(_.r))
-    val (deptMean, deptSd) = summary(samples.map(_.deptAB))
+    val (alphaMean, alphaSd) = summary(samples.alpha)
+    val (betaMean, betaSd) = summary(samples.beta)
+    val (sigmaMean, _) = summary(samples.sigma)
+    val (rMean, _) = summary(samples.r)
+    val (deptMean, deptSd) = summary(samples.deptAB)
     println(f"alpha: mean ${alphaMean.item}%6.2f  sd ${alphaSd.item}%5.2f")
     println(f"beta:  mean ${betaMean.item}%6.2f  sd ${betaSd.item}%5.2f")
     println(s"sigma (intercept, slope): $sigmaMean")

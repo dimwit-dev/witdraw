@@ -158,27 +158,24 @@ object MissingData:
     val adapted = NUTS.adapt(latent, warmupKey, start, numSteps = 500)
     println(f"NUTS adapted step size: ${adapted.stepSize}%.3f")
 
-    trait Sample derives Label
     val chain = adapted.sample(sampleKey, 1500)
 
     println(
       f"NUTS divergences: ${chain.numDivergent} / ${chain.size}"
     )
-    // the model's result at each draw
-    val samples = chain.samples
+    // the model's results at all draws, stacked field by field along Draw
+    val samples = chain.samples.stacked
 
-    def postMean(values: Seq[Tensor0[Float32]]): Float =
-      stack(values, Axis[Sample]).mean.item
+    def postMean(values: Tensor1[Draw, Float32]): Float = values.mean.item
 
-    println(f"alpha : ${postMean(samples.map(_.alpha))}%6.3f   (true $alphaTrue)")
-    println(f"beta  : ${postMean(samples.map(_.beta))}%6.3f   (true $betaTrue)")
-    println(f"sigma : ${postMean(samples.map(_.sigma))}%6.3f   (true $sigmaTrue)")
-    println(f"muX   : ${postMean(samples.map(_.muX))}%6.3f   (true $muXTrue)")
-    println(f"sigmaX: ${postMean(samples.map(_.sigmaX))}%6.3f   (true $sigmaXTrue)")
+    println(f"alpha : ${postMean(samples.alpha)}%6.3f   (true $alphaTrue)")
+    println(f"beta  : ${postMean(samples.beta)}%6.3f   (true $betaTrue)")
+    println(f"sigma : ${postMean(samples.sigma)}%6.3f   (true $sigmaTrue)")
+    println(f"muX   : ${postMean(samples.muX)}%6.3f   (true $muXTrue)")
+    println(f"sigmaX: ${postMean(samples.sigmaX)}%6.3f   (true $sigmaXTrue)")
 
     // how well were the 20 hidden predictor values recovered?
-    val xMisPost: Tensor1[Missing, Float32] =
-      stack(samples.map(_.xMis), Axis[Sample]).mean(Axis[Sample])
+    val xMisPost: Tensor1[Missing, Float32] = samples.xMis.mean(Axis[Draw])
     val rmse = (xMisPost - xMisTrue).pow(Tensor0(2f)).mean.sqrt.item
     println(
       f"imputed x  RMSE vs truth: $rmse%.3f  " +

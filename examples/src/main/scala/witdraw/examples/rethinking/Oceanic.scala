@@ -127,45 +127,37 @@ object OceanicExample:
       NUTS.adapt(posterior, warmupKey, posterior.init, numSteps = numWarmup)
     println(f"NUTS adapted step size: ${adapted.stepSize}%.3f")
     val chain = adapted.sample(sampleKey, nSamples)
-    // the model's result at each draw
-    val samples = chain.samples
+    // the model's results at all draws, stacked field by field along Draw
+    val samples = chain.samples.stacked
 
-    trait Sample derives Label
     println(s"NUTS divergences: ${chain.numDivergent} / $nSamples")
-    for (name, values) <- List(
-        "globalIntercept" -> samples.map(_.globalIntercept),
-        "societySlope" -> samples.map(_.societySlope),
-        "eta2" -> samples.map(_.eta2),
-        "rho2" -> samples.map(_.rho2)
+    for (name, draws) <- List(
+        "globalIntercept" -> samples.globalIntercept,
+        "societySlope" -> samples.societySlope,
+        "eta2" -> samples.eta2,
+        "rho2" -> samples.rho2
       )
     do
-      val draws = stack(values, Axis[Sample])
       println(
         f"$name%-16s mean ${draws.mean.item}%7.3f  sd ${draws.std.item}%6.3f"
       )
     val p1 = histogramPlot(
-      stack(samples.map(_.globalIntercept), Axis[Sample]),
+      samples.globalIntercept,
       _.title := "Posterior of globalIntercept"
     )
 
     val p2 = histogramPlot(
-      stack(samples.map(_.societySlope), Axis[Sample]),
+      samples.societySlope,
       _.title := "Posterior of societySlope"
     )
 
     val p3 = histogramPlot(
-      stack(
-        samples.map(_.societyIntercept.select(Axis[Society].at(0))),
-        Axis[Sample]
-      ),
+      samples.societyIntercept.select(Axis[Society].at(0)),
       _.title := "Posterior of societyIntercept 0"
     )
 
     val p4 = histogramPlot(
-      stack(
-        samples.map(_.societyIntercept.select(Axis[Society].at(1))),
-        Axis[Sample]
-      ),
+      samples.societyIntercept.select(Axis[Society].at(1)),
       _.title := "Posterior of societyIntercept 1"
     )
 
