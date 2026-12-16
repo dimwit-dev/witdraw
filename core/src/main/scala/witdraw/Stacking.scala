@@ -74,7 +74,11 @@ private[witdraw] object Stacking:
       in: TensorTree[In],
       out: TensorTree[B]
   ): Seq[B] =
-    val fpy = (entry: Jax.PyDynamic) => out.toPyTree(f(in.fromPyTree(entry)))
+    // Without traceStack, an exception in `f` reaches the caller as a bare
+    // Python RuntimeError holding only its message, its type and trace lost.
+    val fpy = (entry: Jax.PyDynamic) =>
+      OnError.traceStack:
+        out.toPyTree(f(in.fromPyTree(entry)))
     val results = Jax.jax_helper.vmap(fpy, 0)(stacked)
     unstackTree(results, n).as[Seq[py.Dynamic]].map(out.fromPyTree(_))
 
