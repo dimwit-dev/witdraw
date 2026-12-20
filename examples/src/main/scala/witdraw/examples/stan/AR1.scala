@@ -3,11 +3,11 @@ package witdraw.examples.stan
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
-import plotwit.*
-import plotwit.PlotTargets.desktopBrowser
-import io.circe.Json
+import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 
 object AR1:
+
+  private val pathsSpec = VegaPlot.fromResource("witdraw/examples/ar1.vl.json")
 
   trait Time derives Label // the index n = 1..N
 
@@ -137,46 +137,13 @@ object AR1:
       freePaths.zipWithIndex.map((p, i) => s"free draw $i" -> p.toArray) :+
         ("observed y[1] = 15" -> observedPath.toArray)
 
-    display(
-      timeSeriesPlot(named, f"AR(1): alpha=$alpha, beta=$beta, sigma=$sigma")
-    )
+    val points =
+      for
+        (name, ys) <- named
+        (y, i) <- ys.toSeq.zipWithIndex
+      yield (series = name, n = i, y = y)
 
-  /** Minimal multi-series Vega-Lite line spec, built straight from arrays. */
-  private def timeSeriesPlot(
-      series: Seq[(String, Array[Float])],
-      title: String
-  ): UnitSpec =
-    val values = series.flatMap: (name, ys) =>
-      ys.indices.map: i =>
-        Json.obj(
-          "series" -> Json.fromString(name),
-          "n" -> Json.fromInt(i),
-          "y" -> Json.fromFloatOrNull(ys(i))
-        )
-    UnitSpec(
-      Json.obj(
-        "$schema" -> Json.fromString(
-          "https://vega.github.io/schema/vega-lite/v6.json"
-        ),
-        "title" -> Json.fromString(title),
-        "width" -> Json.fromInt(640),
-        "height" -> Json.fromInt(360),
-        "data" -> Json.obj("values" -> Json.fromValues(values)),
-        "mark" -> Json.obj("type" -> Json.fromString("line")),
-        "encoding" -> Json.obj(
-          "x" -> Json.obj(
-            "field" -> Json.fromString("n"),
-            "type" -> Json.fromString("quantitative")
-          ),
-          "y" -> Json.obj(
-            "field" -> Json.fromString("y"),
-            "type" -> Json.fromString("quantitative")
-          ),
-          "color" -> Json.obj(
-            "field" -> Json.fromString("series"),
-            "type" -> Json.fromString("nominal"),
-            "legend" -> Json.obj("title" -> Json.fromString("series"))
-          )
-        )
-      )
+    pathsSpec.plot(
+      _.title := f"AR(1): alpha=$alpha, beta=$beta, sigma=$sigma",
+      _.data.values := points
     )

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Coal mining disasters per year",
+  "title": "Coal mining disasters in the UK",
+  "width": 640,
+  "height": 300,
+  "data": { "values": [] },
+  "mark": { "type": "point", "filled": true, "tooltip": true },
+  "encoding": {
+    "x": { "field": "year", "type": "quantitative", "title": "Year", "scale": { "zero": false }, "axis": { "format": "d" } },
+    "y": { "field": "disasters", "type": "quantitative", "title": "Disasters" },
+    "color": { "field": "status", "type": "nominal", "legend": { "title": "Count" } }
+  }
+}

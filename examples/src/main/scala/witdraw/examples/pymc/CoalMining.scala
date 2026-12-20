@@ -11,9 +11,7 @@ import scala.concurrent.{Await, Future, blocking}
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration.Duration
 
-import plotwit.*
-import plotwit.plots.{linePlot, scatterPlot}
-import plotwit.PlotTargets.desktopBrowser
+import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import witdraw.plots.TracePlot.tracePlot
 import witdraw.inference.Summary.summary
 
@@ -31,6 +29,9 @@ import witdraw.inference.Summary.summary
   *      `p(switchpoint | rates, data)`, which is exact too.
   */
 object CoalMining:
+
+  private val disastersSpec = VegaPlot.fromResource("witdraw/examples/disasters.vl.json")
+  private val switchpointSpec = VegaPlot.fromResource("witdraw/examples/switchpoint.vl.json")
 
   trait Year derives Label // one entry per year with an observed count
 
@@ -78,17 +79,13 @@ object CoalMining:
         year = year
       )
 
-    trait Disaster derives Label
-    display(
-      scatterPlot(
-        Tensor1(Axis[Disaster]).fromArray(
-          df.map(_.year.toFloat).toArray
-        ),
-        Tensor1(Axis[Disaster]).fromArray(
-          df.map(_.numDisasters.getOrElse(0f)).toArray
-        ),
-        df.map(d =>
-          if d.numDisasters.isEmpty then "missing (NaN)" else "observed"
+    disastersSpec.plot(
+      _.data.values := df.map(d =>
+        (
+          year = d.year,
+          disasters = d.numDisasters.getOrElse(0f),
+          status =
+            if d.numDisasters.isEmpty then "missing (NaN)" else "observed"
         )
       )
     )
@@ -133,15 +130,13 @@ object CoalMining:
     // Step 2: complete every draw with switchpoint ~ p(switchpoint | rates, data)
     val recovered = posterior.recover(chains, recoverKey)
 
-    display(
-      tracePlot(recovered)(s =>
-        (
-          switchpoint = s.switchpoint.asFloat32,
-          earlyRate = s.earlyRate,
-          lateRate = s.lateRate
-        )
+    tracePlot(recovered)(s =>
+      (
+        switchpoint = s.switchpoint.asFloat32,
+        earlyRate = s.earlyRate,
+        lateRate = s.lateRate
       )
-    )
+    ).plot()
     println(
       summary(recovered)(s =>
         (
@@ -163,10 +158,8 @@ object CoalMining:
         .sortBy(-_._2)
         .take(5)
     do println(f"  $year: $p%.3f")
-    display(
-      linePlot(
-        switchpoints.asFloat32,
-        switchpointPosterior,
-        _.title := "posterior of the switchpoint"
-      )
+    switchpointSpec.plot(
+      _.data.values := switchpoints.toArray.toSeq
+        .zip(switchpointPosterior.toArray)
+        .map((year, p) => (year = year, probability = p))
     )

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Density plot",
+  "title": "",
+  "width": 300,
+  "height": 200,
+  "data": { "values": [] },
+  "transform": [{ "density": "value", "as": ["value", "density"] }],
+  "mark": { "type": "line", "strokeWidth": 2, "opacity": 1 },
+  "encoding": {
+    "x": { "field": "value", "type": "quantitative", "title": "Value", "scale": { "zero": false } },
+    "y": { "field": "density", "type": "quantitative", "title": "Density" }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Plots in a grid",
+  "title": "",
+  "columns": 1,
+  "concat": []
+}

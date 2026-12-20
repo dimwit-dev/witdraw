@@ -1,8 +1,6 @@
 package witdraw.plots
 
-import plotwit.*
-
-import io.circe.Json
+import io.github.quafadas.plots.SetupVega.{*, given}
 
 import dimwit.*
 import dimwit.tensor.Labels
@@ -19,19 +17,21 @@ import witdraw.inference.Draws
   * It takes the chains of a sampler, and picks the quantities to show from the
   * model's result at each draw, as a named tuple; its fields name the rows:
   * {{{
-  * display(forestPlot(chains, Axis[Predictor].names(predictorNames))(
+  * forestPlot(chains, Axis[Predictor].names(predictorNames))(
   *   s => (sigma = s.sigma, beta = s.beta)
-  * ))
+  * ).plot()
   * }}}
   * By default the chains are pooled into one row per element, as with
   * `combined=True` in ArviZ, with 50% and 95% equal-tailed intervals around
   * the mean; [[Options]] changes that, e.g. one row per chain, in its own
   * color:
   * {{{
-  * forestPlot(chains)(s => (sigma = s.sigma), Options(combined = false, ciProbs = Seq(0.8, 0.95)))
+  * forestPlot(chains)(s => (sigma = s.sigma), Options(combined = false, ciProbs = Seq(0.8, 0.95))).plot()
   * }}}
   */
 object ForestPlot:
+
+  val spec = VegaPlot.fromResource("witdraw/plots/forest.vl.json")
 
   /** The point drawn on each row. */
   enum PointEstimate:
@@ -89,20 +89,20 @@ object ForestPlot:
       TensorTree[R],
       TreeOf[R, Float32],
       FieldNames[R]
-  ): VegaLiteSpec =
-    plot(Draws.ofRecords(chains.map(_.samples.map(select)), axisNames), options)
+  ) =
+    build(Draws.ofRecords(chains.map(_.samples.map(select)), axisNames), options)
 
-  private def plot(quantities: Seq[Draws[?]], options: Options): VegaLiteSpec =
+  private def build(quantities: Seq[Draws[?]], options: Options) =
     import options.*
     val probs = ciProbs.distinct.sorted(using Ordering[Double].reverse)
 
-    // One group of draws per row: label, chain (None when combined), draws.
+    // One group of draws per row: label, chain, draws.
     val groups = quantities.flatMap: draws =>
       val perDraw = draws.values
       draws.elementNames.zipWithIndex.flatMap: (label, e) =>
         val perChain = perDraw.map(_.map(_(e)).toArray)
-        if combined then Seq((label, None, perChain.flatten.toArray))
-        else perChain.zipWithIndex.map((xs, c) => (label, Some(s"chain $c"), xs))
+        if combined then Seq((label, "all", perChain.flatten.toArray))
+        else perChain.zipWithIndex.map((xs, c) => (label, s"chain $c", xs))
     val labels = groups.map(_._1).distinct
 
     val rows = groups.map: (label, chain, xs) =>
@@ -116,105 +116,25 @@ object ForestPlot:
           case Interval.HDI => Draws.hdi(sorted, p)
       (label, chain, estimate, intervals)
 
-    def fields(label: String, chain: Option[String]): Seq[(String, Json)] =
-      Seq("label" -> Json.fromString(label), "order" -> Json.fromInt(labels.indexOf(label))) ++
-        chain.map(c => "chain" -> Json.fromString(c))
-
-    val tooltipBase = Seq(Json.obj("field" -> Json.fromString("label"), "title" -> Json.fromString("Quantity"))) ++
-      (if combined then Seq.empty else Seq(Json.obj("field" -> Json.fromString("chain"), "title" -> Json.fromString("Chain"))))
-
-    def number(field: String, title: String): Json = Json.obj(
-      "field" -> Json.fromString(field),
-      "type" -> Json.fromString("quantitative"),
-      "title" -> Json.fromString(title),
-      "format" -> Json.fromString(".3g")
-    )
-
-    // the color of all marks when the chains are combined; with one row per
-    // chain, the color encodes the chain instead
-    val color = "#4c78a8"
-
-    // the value axis, shared by all layers
-    def xOf(field: String): Json = Json.obj(
-      "field" -> Json.fromString(field),
-      "type" -> Json.fromString("quantitative"),
-      "title" -> Json.Null,
-      "scale" -> Json.obj("zero" -> Json.False)
-    )
-
     // the widest interval first, the thinnest line
-    val intervalLayers = probs.zipWithIndex.map: (p, i) =>
-      val data = rows.map: (label, chain, _, intervals) =>
+    val intervalData =
+      for
+        (p, i) <- probs.zipWithIndex
+        (label, chain, _, intervals) <- rows
+      yield
         val (lo, hi) = intervals(i)
-        Json.fromFields(fields(label, chain) ++ Seq("lo" -> Json.fromDoubleOrNull(lo), "hi" -> Json.fromDoubleOrNull(hi)))
-      val percent = f"${p * 100}%.0f%%"
-      UnitSpec(
-        Json.obj(
-          "data" -> Json.obj("values" -> Json.fromValues(data)),
-          "mark" -> Json.obj(
-            "type" -> Json.fromString("rule"),
-            "color" -> Json.fromString(color),
-            "strokeWidth" -> Json.fromDoubleOrNull(1.5 + 2.5 * i)
-          ),
-          "encoding" -> Json.obj(
-            "x" -> xOf("lo"),
-            "x2" -> Json.obj("field" -> Json.fromString("hi")),
-            "tooltip" -> Json.fromValues(
-              tooltipBase ++ Seq(number("lo", s"$percent lower"), number("hi", s"$percent upper"))
-            )
-          )
-        )
-      )
+        (label = label, chain = chain, interval = f"${p * 100}%.0f%%", lo = lo, hi = hi, strokeWidth = 1.5 + 2.5 * i)
+    val pointData = rows.map: (label, chain, estimate, _) =>
+      (label = label, chain = chain, estimate = estimate)
 
-    val pointLayer = UnitSpec(
-      Json.obj(
-        "data" -> Json.obj(
-          "values" -> Json.fromValues(rows.map: (label, chain, estimate, _) =>
-            Json.fromFields(fields(label, chain) :+ ("estimate" -> Json.fromDoubleOrNull(estimate))))
-        ),
-        "mark" -> Json.obj(
-          "type" -> Json.fromString("point"),
-          "color" -> Json.fromString(color),
-          "filled" -> Json.False,
-          "fill" -> Json.fromString("white"),
-          "fillOpacity" -> Json.fromInt(1),
-          "strokeWidth" -> Json.fromDoubleOrNull(1.5),
-          "size" -> Json.fromInt(40),
-          "opacity" -> Json.fromInt(1)
-        ),
-        "encoding" -> Json.obj(
-          "x" -> xOf("estimate"),
-          "tooltip" -> Json.fromValues(tooltipBase :+ number("estimate", pointEstimate.toString))
-        )
-      )
+    val step = if combined then 22 else math.max(22, 10 * quantities.head.chains.size)
+    val plot = spec.overlay(
+      _.width := width,
+      _.height.step := step,
+      _.encoding.y.sort := labels,
+      _.layer._0.data.values := intervalData,
+      _.layer._1.data.values := pointData,
+      _.layer._1.encoding.tooltip._2.title := pointEstimate.toString
     )
-
-    val numChains = quantities.head.chains.size
-    val step = if combined then 22 else math.max(22, 10 * numChains)
-    val y = Json.obj(
-      "field" -> Json.fromString("label"),
-      "type" -> Json.fromString("nominal"),
-      "sort" -> Json.obj("field" -> Json.fromString("order"), "op" -> Json.fromString("min")),
-      "title" -> Json.Null
-    )
-    val perChain =
-      if combined then Seq.empty
-      else
-        Seq(
-          "yOffset" -> Json.obj("field" -> Json.fromString("chain"), "type" -> Json.fromString("nominal")),
-          "color" -> Json.obj(
-            "field" -> Json.fromString("chain"),
-            "type" -> Json.fromString("nominal"),
-            "legend" -> Json.obj("title" -> Json.fromString("Chain"))
-          )
-        )
-    LayerSpec(
-      intervalLayers :+ pointLayer,
-      sharedConfig = Some(
-        Json.obj(
-          "width" -> Json.fromInt(width),
-          "height" -> Json.obj("step" -> Json.fromInt(step)),
-          "encoding" -> Json.fromFields(("y" -> y) +: perChain)
-        )
-      )
-    )
+    // pooled, there is only one color, which needs no legend
+    if combined then plot.overlay(_.encoding.color.legend := Json.Null) else plot

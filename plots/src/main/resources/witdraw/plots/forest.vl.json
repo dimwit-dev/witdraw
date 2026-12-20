@@ -1,0 +1,50 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Forest plot: point estimates and credible intervals",
+  "title": "",
+  "width": 500,
+  "height": { "step": 22, "for": "position" },
+  "encoding": {
+    "y": { "field": "label", "type": "nominal", "sort": [], "title": null },
+    "yOffset": { "field": "chain", "type": "nominal" },
+    "color": { "field": "chain", "type": "nominal", "legend": { "title": "Chain" } }
+  },
+  "layer": [
+    {
+      "data": { "values": [] },
+      "mark": { "type": "rule" },
+      "encoding": {
+        "x": { "field": "lo", "type": "quantitative", "title": null, "scale": { "zero": false } },
+        "x2": { "field": "hi" },
+        "strokeWidth": { "field": "strokeWidth", "type": "quantitative", "scale": null, "legend": null },
+        "tooltip": [
+          { "field": "label", "title": "Quantity" },
+          { "field": "chain", "title": "Chain" },
+          { "field": "interval", "title": "Interval" },
+          { "field": "lo", "type": "quantitative", "title": "Lower", "format": ".3g" },
+          { "field": "hi", "type": "quantitative", "title": "Upper", "format": ".3g" }
+        ]
+      }
+    },
+    {
+      "data": { "values": [] },
+      "mark": {
+        "type": "point",
+        "filled": false,
+        "fill": "white",
+        "fillOpacity": 1,
+        "strokeWidth": 1.5,
+        "size": 40,
+        "opacity": 1
+      },
+      "encoding": {
+        "x": { "field": "estimate", "type": "quantitative", "title": null, "scale": { "zero": false } },
+        "tooltip": [
+          { "field": "label", "title": "Quantity" },
+          { "field": "chain", "title": "Chain" },
+          { "field": "estimate", "type": "quantitative", "title": "Mean", "format": ".3g" }
+        ]
+      }
+    }
+  ]
+}

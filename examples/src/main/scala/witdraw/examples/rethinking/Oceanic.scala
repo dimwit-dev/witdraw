@@ -6,7 +6,8 @@ import witdraw.*
 import io.github.quafadas.table.*
 import scala.NamedTuple.{Names, DropNames}
 import witdraw.inference.NUTS
-import plotwit.plots.histogramPlot
+import witdraw.examples.Plots.{histogramPlot, plotGrid}
+import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 
 object OceanicExample:
 
@@ -141,28 +142,16 @@ object OceanicExample:
       println(
         f"$name%-16s mean ${draws.mean.item}%7.3f  sd ${draws.std.item}%6.3f"
       )
-    val p1 = histogramPlot(
-      samples.globalIntercept,
-      _.title := "Posterior of globalIntercept"
-    )
+    val p1 = histogramPlot(samples.globalIntercept)
+      .overlay(_.title := "Posterior of globalIntercept")
 
-    val p2 = histogramPlot(
-      samples.societySlope,
-      _.title := "Posterior of societySlope"
-    )
+    val p2 = histogramPlot(samples.societySlope)
+      .overlay(_.title := "Posterior of societySlope")
 
-    val p3 = histogramPlot(
-      samples.societyIntercept.select(Axis[Society].at(0)),
-      _.title := "Posterior of societyIntercept 0"
-    )
+    val p3 = histogramPlot(samples.societyIntercept.select(Axis[Society].at(0)))
+      .overlay(_.title := "Posterior of societyIntercept 0")
 
-    val p4 = histogramPlot(
-      samples.societyIntercept.select(Axis[Society].at(1)),
-      _.title := "Posterior of societyIntercept 1"
-    )
+    val p4 = histogramPlot(samples.societyIntercept.select(Axis[Society].at(1)))
+      .overlay(_.title := "Posterior of societyIntercept 1")
 
-    import plotwit.*
-    import plotwit.PlotTargets.desktopBrowser
-    val allPlots = grid(List(List(p1, p2), List(p3, p4)))
-
-    display(allPlots)
+    plotGrid(columns = 2)(p1, p2, p3, p4).plot()

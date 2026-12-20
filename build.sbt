@@ -41,17 +41,22 @@ addCommandAlias(
 )
 
 import scala.concurrent.duration.DurationInt
-import lmcoursier.definitions.CachePolicy
 
-csrConfiguration := csrConfiguration.value
-  .withTtl(Some(0.seconds))
-  .withCachePolicies(Vector(CachePolicy.FetchMissing))
+// Re-check snapshot dependencies (e.g. dimwit-core) on every `update` instead of once every 24h.
+// csrConfiguration is project-scoped, so each project has to include this.
+lazy val refreshSnapshots =
+  csrConfiguration := csrConfiguration.value.withTtl(Some(0.seconds))
+
+// Lets the compiler see a project's own resources, which VegaPlot.fromResource reads at compile time.
+lazy val resourcesAtCompileTime =
+  Compile / unmanagedClasspath += Attributed.blank((Compile / resourceDirectory).value)
 
 resolvers += Resolver.defaultLocal
 
 lazy val root = (project in file("."))
   .aggregate(core, plots, examples)
   .settings(
+    refreshSnapshots,
     name := "witdraw-root",
     publish / skip := true,
     publishLocal / skip := true,
@@ -60,6 +65,7 @@ lazy val root = (project in file("."))
 
 lazy val core = (project in file("core"))
   .settings(
+    refreshSnapshots,
     name := "witdraw-core",
     description := "Typed probabilistic programming for Scala 3, built on DimWit",
     libraryDependencies ++= Seq(
@@ -74,10 +80,12 @@ lazy val core = (project in file("core"))
 lazy val plots = (project in file("plots"))
   .dependsOn(core)
   .settings(
+    refreshSnapshots,
+    resourcesAtCompileTime,
     name := "witdraw-plots",
-    description := "Plots for WitDraw (box plots, MCMC trace plots), built on plotwit",
+    description := "Plots for WitDraw (MCMC trace plots, forest plots), built on dedav4s",
     libraryDependencies ++= Seq(
-      "ch.contrafactus" %% "plotwit-core" % "0.3-SNAPSHOT" changing (),
+      "io.github.quafadas" %% "dedav4s" % "0.11.1",
       "org.scalameta" %% "munit" % "1.0.0" % Test
     ),
     Compile / packageSrc / publishArtifact := true,
@@ -88,6 +96,8 @@ lazy val plots = (project in file("plots"))
 lazy val examples = (project in file("examples"))
   .dependsOn(core, plots)
   .settings(
+    refreshSnapshots,
+    resourcesAtCompileTime,
     name := "witdraw-examples",
     libraryDependencies ++= Seq(
       "org.scala-lang" %% "toolkit" % "0.9.1",
@@ -106,6 +116,7 @@ lazy val docs =
     .dependsOn(core)
     .enablePlugins(MdocPlugin)
     .settings(
+      refreshSnapshots,
       name := "witdraw-docs",
       publish / skip := true,
       mdocIn := (ThisBuild / baseDirectory).value / "docs/mdoc",

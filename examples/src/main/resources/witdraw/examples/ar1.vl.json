@@ -1,0 +1,14 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Simulated AR(1) paths",
+  "title": "",
+  "width": 640,
+  "height": 360,
+  "data": { "values": [] },
+  "mark": { "type": "line" },
+  "encoding": {
+    "x": { "field": "n", "type": "quantitative" },
+    "y": { "field": "y", "type": "quantitative" },
+    "color": { "field": "series", "type": "nominal", "legend": { "title": "series" } }
+  }
+}

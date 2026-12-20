@@ -1,0 +1,13 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Posterior of the switchpoint",
+  "title": "posterior of the switchpoint",
+  "width": 640,
+  "height": 300,
+  "data": { "values": [] },
+  "mark": { "type": "line", "tooltip": true },
+  "encoding": {
+    "x": { "field": "year", "type": "quantitative", "title": "Year", "scale": { "zero": false }, "axis": { "format": "d" } },
+    "y": { "field": "probability", "type": "quantitative", "title": "Probability" }
+  }
+}

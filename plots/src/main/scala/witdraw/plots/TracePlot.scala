@@ -1,9 +1,6 @@
 package witdraw.plots
 
-import plotwit.*
-import plotwit.plots.linePlot
-
-import io.circe.Json
+import io.github.quafadas.plots.SetupVega.{*, given}
 
 import dimwit.*
 import dimwit.tensor.Labels
@@ -21,17 +18,18 @@ import witdraw.inference.{Diagnostics, Draws, SamplerInfo}
   * It takes the chains of a sampler, and picks the quantities to show from the
   * model's result at each draw, as a named tuple; its fields name the rows:
   * {{{
-  * display(tracePlot(chains)(s => (sigma = s.sigma, tau = s.tau)))
+  * tracePlot(chains)(s => (sigma = s.sigma, tau = s.tau)).plot()
   * // with names for the entries along an axis: beta[male], beta[siblings], ...
-  * display(tracePlot(chains, Axis[Predictor].names(predictorNames))(s => (beta = s.beta)))
+  * tracePlot(chains, Axis[Predictor].names(predictorNames))(s => (beta = s.beta)).plot()
   * }}}
   * The divergent transitions of NUTS are marked on the traces.
   */
 object TracePlot:
 
-  /** The axes of the draws of one element: chain, and draw within the chain. */
-  private trait Chain derives Label
-  private trait Draw derives Label
+  /** One row: the densities of the chains, and their traces with the
+    * divergences on top.
+    */
+  val rowSpec = VegaPlot.fromResource("witdraw/plots/trace.vl.json")
 
   /** The trace plots of the fields of `select`, one below the other, from the
     * chains of a sampler, all of the same length. Divergent transitions are
@@ -51,18 +49,16 @@ object TracePlot:
       TensorTree[R],
       TreeOf[R, Float32],
       FieldNames[R]
-  ): VegaLiteSpec =
+  ) =
     val records = chains.map(_.samples.map(select))
     val divergent = chains.map(_.divergent)
-    val all = Draws.ofRecords(records, axisNames).flatMap(rows(_, divergent, diagnostics = true))
-    if all.size == 1 then all.head else vconcat(all)
+    concatPlot(columns = 1)(Draws.ofRecords(records, axisNames).flatMap(rows(_, divergent))*)
 
   /** One row per element of the quantity. */
   private def rows[T <: Tuple](
       draws: Draws[T],
-      divergent: Seq[Seq[Boolean]],
-      diagnostics: Boolean
-  ): Seq[VegaLiteSpec] =
+      divergent: Seq[Seq[Boolean]]
+  ): Seq[VegaSpec[?]] =
     import draws.{chains, numDraws, numElements}
     given Labels[T] = draws.labels
     require(
@@ -75,68 +71,27 @@ object TracePlot:
     val names = draws.elementNames
 
     val (rhat, ess) =
-      if diagnostics && numDraws >= 4 then
+      if numDraws >= 4 then
         (Some(flat(Diagnostics.rhat(draws.stacked))), Some(flat(Diagnostics.ess(draws.stacked))))
       else (None, None)
 
-    val chainNames = chains.indices.map(c => s"chain $c")
-    val drawIndex = Tensor1(Axis[Draw]).fromArray(Array.tabulate(numDraws)(_.toFloat))
     val divergentDraws =
-      divergent.flatMap(_.zipWithIndex.collect { case (true, d) => d.toDouble }).distinct
+      divergent.flatMap(_.zipWithIndex.collect { case (true, d) => d }).distinct
 
     (0 until numElements).map: e =>
       val title = (rhat, ess) match
         case (Some(r), Some(n)) => f"${names(e)}   R-hat ${r(e)}%.3f · ESS ${n(e)}%.0f"
         case _                  => names(e)
-      val perChain = Tensor2(Axis[Chain], Axis[Draw]).fromArray(
-        values.map(_.map(_(e).toFloat).toArray).toArray
+      val points =
+        for
+          (chain, c) <- values.zipWithIndex
+          (draw, d) <- chain.zipWithIndex
+        yield (chain = s"chain $c", draw = d, value = draw(e))
+      rowSpec.overlay(
+        _.title := title,
+        _.data.values := points,
+        _.hconcat._1.layer._1.data.values := divergentDraws.map(d => (draw = d))
       )
-      row(title, drawIndex, perChain, chainNames, divergentDraws)
-
-  /** One row: the densities of the chains, and their traces with the
-    * divergences on top.
-    */
-  private def row(
-      title: String,
-      drawIndex: Tensor1[Draw, Float32],
-      perChain: Tensor2[Chain, Draw, Float32],
-      chainNames: Seq[String],
-      divergentDraws: Seq[Double]
-  ): VegaLiteSpec =
-    val density = densityPlot(
-      perChain,
-      chainNames,
-      _.width := 180,
-      _.height := 110,
-      _.encoding.color.legend.title := "Chain"
-    )
-    val traces = linePlot(
-      drawIndex,
-      perChain,
-      chainNames,
-      _.mark += Json.obj("strokeWidth" -> Json.fromDoubleOrNull(0.7), "opacity" -> Json.fromDoubleOrNull(0.7)),
-      _.encoding.x.title := "Draw",
-      _.encoding.y.title := "Value",
-      _.encoding.y += Json.obj("scale" -> Json.obj("zero" -> Json.False)),
-      _.encoding.color.legend.title := "Chain"
-    )
-    val divergences = rulePlot(
-      divergentDraws,
-      _.mark.color := "black",
-      _.mark.opacity := 0.5,
-      _.encoding.x.title := "Draw"
-    )
-    val traceLayers = if divergentDraws.isEmpty then Seq(traces) else Seq(traces, divergences)
-    HConcatSpec(
-      specs = Seq(
-        density,
-        LayerSpec(
-          traceLayers,
-          sharedConfig = Some(Json.obj("width" -> Json.fromInt(480), "height" -> Json.fromInt(110)))
-        )
-      ),
-      sharedConfig = Some(Json.obj("title" -> Json.fromString(title)))
-    )
 
   private def flat[T <: Tuple: Labels](t: Tensor[T, Float32]): Array[Double] =
     Draws.flat(t)

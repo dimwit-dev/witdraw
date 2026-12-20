@@ -1,0 +1,15 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Density plot, one density per series",
+  "title": "",
+  "width": 300,
+  "height": 200,
+  "data": { "values": [] },
+  "transform": [{ "density": "value", "groupby": ["series"], "as": ["value", "density"] }],
+  "mark": { "type": "line", "strokeWidth": 2, "opacity": 1 },
+  "encoding": {
+    "x": { "field": "value", "type": "quantitative", "title": "Value", "scale": { "zero": false } },
+    "y": { "field": "density", "type": "quantitative", "title": "Density" },
+    "color": { "field": "series", "type": "nominal", "legend": { "title": "Series" } }
+  }
+}

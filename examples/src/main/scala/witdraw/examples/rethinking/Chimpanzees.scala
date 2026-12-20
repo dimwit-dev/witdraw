@@ -5,17 +5,14 @@ import dimwit.stats.Bernoulli
 import dimwit.stats.Exponential
 import dimwit.stats.Normal
 import dimwit.stats.Uniform
-import viz.macros.BoolField
 import witdraw.Latent
 import witdraw.stacked
 import witdraw.ProbContext
 import witdraw.Site
 import witdraw.observe
 import witdraw.inference.NUTS
-import plotwit.PlotTargets.desktopBrowser
-import plotwit.{display, grid}
-
-import plotwit.plots.histogramPlot
+import witdraw.examples.Plots.{histogramPlot, plotGrid}
+import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import io.github.quafadas.table.*
 import scala.NamedTuple.{Names, DropNames}
 
@@ -157,25 +154,19 @@ object Chimpanzees:
     //     title = Some("Posterior of chimpIntercept")
     //   )
     val pProsocialEffect =
-      histogramPlot(
-        samples.prosocialEffect,
-        _.title := "Posterior of prosocialEffect"
-      )
+      histogramPlot(samples.prosocialEffect)
+      .overlay(_.title := "Posterior of prosocialEffect")
     val pPartnerEffect =
-      histogramPlot(
-        samples.partnerEffect,
-        _.title := "Posterior of partnerEffect"
-      )
+      histogramPlot(samples.partnerEffect)
+      .overlay(_.title := "Posterior of partnerEffect")
 
-    val chimp0Plot = histogramPlot(
-      samples.chimpIntercept.select(Axis[Chimp].at(0)),
-      _.title := "Posterior of chimpIntercept[0]"
-    )
-    val chimp1Plot = histogramPlot(
-      samples.chimpIntercept.select(Axis[Chimp].at(1)),
-      _.title := "Posterior of chimpIntercept[1]"
-    )
-    val allPlots = grid(
-      List(List(chimp0Plot, pProsocialEffect), List(pPartnerEffect, chimp1Plot))
-    )
-    display(allPlots)
+    val chimp0Plot = histogramPlot(samples.chimpIntercept.select(Axis[Chimp].at(0)))
+      .overlay(_.title := "Posterior of chimpIntercept[0]")
+    val chimp1Plot = histogramPlot(samples.chimpIntercept.select(Axis[Chimp].at(1)))
+      .overlay(_.title := "Posterior of chimpIntercept[1]")
+    plotGrid(columns = 2)(
+      chimp0Plot,
+      pProsocialEffect,
+      pPartnerEffect,
+      chimp1Plot
+    ).plot()

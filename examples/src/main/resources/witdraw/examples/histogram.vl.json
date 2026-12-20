@@ -1,0 +1,13 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Histogram",
+  "title": "",
+  "width": 300,
+  "height": 200,
+  "data": { "values": [] },
+  "mark": { "type": "bar", "tooltip": true },
+  "encoding": {
+    "x": { "field": "value", "type": "quantitative", "bin": { "maxbins": 30 }, "title": "Value" },
+    "y": { "aggregate": "count", "type": "quantitative", "title": "Count" }
+  }
+}

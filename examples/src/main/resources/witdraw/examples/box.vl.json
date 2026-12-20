@@ -1,0 +1,11 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Box plot",
+  "title": "",
+  "data": { "values": [] },
+  "mark": { "type": "boxplot", "extent": "min-max" },
+  "encoding": {
+    "x": { "field": "group", "type": "nominal", "title": "Group" },
+    "y": { "field": "value", "type": "quantitative", "title": "Value" }
+  }
+}

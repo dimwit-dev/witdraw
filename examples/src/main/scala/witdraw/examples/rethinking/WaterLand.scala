@@ -8,9 +8,8 @@ import witdraw.*
 import witdraw.inference.NUTS
 import witdraw.plots.TracePlot.tracePlot
 
-import plotwit.PlotTargets.desktopBrowser
-import plotwit.{display, grid}
-import plotwit.plots.histogramPlot
+import witdraw.examples.Plots.{histogramPlot, plotGrid}
+import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import scala.concurrent.{Future, blocking}
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Await
@@ -74,26 +73,17 @@ object WaterLandExample:
       .stacked
 
     def histogram(values: Tensor1[Draw, Float32], title: String) =
-      histogramPlot(values, _.title := title)
-    display(
-      grid(
-        Seq(
-          Seq(
-            histogram(prior.waterProp, "prior samples"),
-            histogram(
-              prior.waterCount.asFloat32,
-              "prior predictive samples"
-            ),
-            histogram(posterior.waterProp, "posterior samples"),
-            histogram(
-              posteriorPredictive.waterCount.asFloat32,
-              s"posterior predictive samples (observed: ${waterCountData.item})"
-            )
-          ),
-          Seq(
-            tracePlot(chains)(s => (waterProp = s.waterProp))
-          )
+      histogramPlot(values).overlay(_.title := title)
+    plotGrid(columns = 1)(
+      plotGrid(columns = 4)(
+        histogram(prior.waterProp, "prior samples"),
+        histogram(prior.waterCount.asFloat32, "prior predictive samples"),
+        histogram(posterior.waterProp, "posterior samples"),
+        histogram(
+          posteriorPredictive.waterCount.asFloat32,
+          s"posterior predictive samples (observed: ${waterCountData.item})"
         )
-      )
-    )
+      ),
+      tracePlot(chains)(s => (waterProp = s.waterProp))
+    ).plot()
     println("check your browser to see the plot")

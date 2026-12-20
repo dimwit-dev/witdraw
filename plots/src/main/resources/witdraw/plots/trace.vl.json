@@ -1,0 +1,40 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Trace plot of one quantity: the density and the draws of every chain",
+  "title": "",
+  "data": { "values": [] },
+  "hconcat": [
+    {
+      "width": 180,
+      "height": 110,
+      "transform": [{ "density": "value", "groupby": ["chain"], "as": ["value", "density"] }],
+      "mark": { "type": "line", "strokeWidth": 2, "opacity": 1 },
+      "encoding": {
+        "x": { "field": "value", "type": "quantitative", "title": "Value", "scale": { "zero": false } },
+        "y": { "field": "density", "type": "quantitative", "title": "Density" },
+        "color": { "field": "chain", "type": "nominal", "legend": { "title": "Chain" } }
+      }
+    },
+    {
+      "width": 480,
+      "height": 110,
+      "layer": [
+        {
+          "mark": { "type": "line", "strokeWidth": 0.7, "opacity": 0.7 },
+          "encoding": {
+            "x": { "field": "draw", "type": "quantitative", "title": "Draw" },
+            "y": { "field": "value", "type": "quantitative", "title": "Value", "scale": { "zero": false } },
+            "color": { "field": "chain", "type": "nominal", "legend": { "title": "Chain" } }
+          }
+        },
+        {
+          "data": { "values": [] },
+          "mark": { "type": "rule", "color": "black", "strokeWidth": 1, "opacity": 0.5 },
+          "encoding": {
+            "x": { "field": "draw", "type": "quantitative", "title": "Draw" }
+          }
+        }
+      ]
+    }
+  ]
+}

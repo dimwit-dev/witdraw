@@ -12,9 +12,7 @@ import witdraw.*
 import witdraw.distributions.{Half, Inverse}
 import witdraw.inference.NUTS
 
-import plotwit.*
-import plotwit.plots.*
-import plotwit.PlotTargets.desktopBrowser
+import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import witdraw.ForwardSampler
 import witdraw.plots.TracePlot.tracePlot
 import witdraw.plots.ForestPlot.forestPlot
@@ -182,7 +180,7 @@ object MVRegression:
       s"NUTS divergences: ${chains.map(_.numDivergent).sum} / ${numChains * numDraws}"
     )
 
-    display(tracePlot(chains)(s => (sigma = s.sigma, tau = s.tau, c2 = s.c2)))
+    tracePlot(chains)(s => (sigma = s.sigma, tau = s.tau, c2 = s.c2)).plot()
 
     val predictorNames = Seq(
       "male",
@@ -200,7 +198,7 @@ object MVRegression:
 
     // beta is computed in the model, like pm.Deterministic in PyMC, so it is
     // part of the model's result at each draw
-    display(forestPlot(chains, predictors)(s => (beta = s.beta)))
+    forestPlot(chains, predictors)(s => (beta = s.beta)).plot()
 
     println(
       summary(chains, predictors)(s =>

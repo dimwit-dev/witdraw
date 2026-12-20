@@ -1,0 +1,8 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Plots next to each other",
+  "title": "",
+  "columns": 1,
+  "concat": [],
+  "resolve": { "scale": { "yOffset": "independent" } }
+}
