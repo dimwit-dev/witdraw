@@ -15,8 +15,10 @@ class HalfSuite extends munit.FunSuite:
   lazy val scale = Tensor.like(xs).fill(2f)
 
   def assertClose(a: Tensor1[N, LogProb], b: Tensor1[N, LogProb]): Unit =
-    a.asFloat.toArray.zip(b.asFloat.toArray).foreach: (x, y) =>
-      assertEqualsFloat(x, y, 1e-5f)
+    a.asFloat.toArray
+      .zip(b.asFloat.toArray)
+      .foreach: (x, y) =>
+        assertEqualsFloat(x, y, 1e-5f)
 
   test("Half(Normal) is HalfNormal"):
     assertClose(
@@ -31,19 +33,24 @@ class HalfSuite extends munit.FunSuite:
     )
 
   test("Half(StudentT) has twice the density of StudentT above loc"):
-    val t = StudentT(Tensor0(5f), loc, scale)
+    val t = StudentT.sharedDf(Tensor0(5f), loc, scale)
     val half = Half(t).elementWiseLogProb(xs).asFloat
     val full = t.elementWiseLogProb(xs).asFloat
-    half.toArray.zip(full.toArray).foreach: (h, f) =>
-      assertEqualsFloat(h, f + math.log(2).toFloat, 1e-5f)
+    half.toArray
+      .zip(full.toArray)
+      .foreach: (h, f) =>
+        assertEqualsFloat(h, f + math.log(2).toFloat, 1e-5f)
 
   test("the density is zero below loc"):
     val half: Half[EmptyTuple, Float32] = Half(StudentT(5f, 1f, 1f))
-    assertEquals(half.logProb(Tensor0(0.5f)).asFloat.item, Float.NegativeInfinity)
+    assertEquals(
+      half.logProb(Tensor0(0.5f)).asFloat.item,
+      Float.NegativeInfinity
+    )
 
   test("samples are at or above loc"):
     val shifted = Tensor.like(xs).fill(3f)
-    val half = Half(StudentT(Tensor0(5f), shifted, scale))
+    val half = Half(StudentT.sharedDf(Tensor0(5f), shifted, scale))
     val keys = Random.Key(0).split(20)
     for k <- keys do assert(half.sample(k).toArray.forall(_ >= 3f))
 

@@ -80,7 +80,7 @@ object MVRegression:
     val tauScale = sigma * Tensor0(d0.toFloat / (d - d0) / math.sqrt(n).toFloat)
     val tau = Tau ~ Half(StudentT(2f, 0f, tauScale))
     // Local shrinkage, one per predictor
-    val lambda = Lambda ~ Half(StudentT(Tensor0(5f), zeros, ones))
+    val lambda = Lambda ~ Half(StudentT.sharedDf(Tensor0(5f), zeros, ones))
     val c2 = C2 ~ Inverse(Gamma(Tensor0(1f), Tensor0(1f)))
     val z = Z ~ Normal(zeros, ones)
     val beta = shrunkCoefficients(z, tau, lambda)(c2)
