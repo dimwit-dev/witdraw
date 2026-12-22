@@ -23,7 +23,7 @@ package witdraw
   * several sites.
   *
   * The mark only asks inference to sum the site out; the model can still be
-  * conditioned on the site from outside, e.g. a component that sums out its
+  * conditioned on the site from outside, e.g. a model that sums out its
   * own site, used with that site observed. An observation outside the block
   * wins: the site is then observed, not summed out.
   * {{{

@@ -17,31 +17,30 @@ written as the story of how the data is generated. Everything else is a
 question asked of that one distribution, by running the same code in
 different ways.
 
-As an example, take a Bayesian linear regression. Each random variable is a
-*site*, whose type states its shape, named dimensions (through
-[DimWit](https://github.com/dimwit-dev/dimwit)) and data type:
+As an example, take a Bayesian linear regression. A model is an object that
+extends `Model`, holds its random variables and samples them in its `apply`. Each random
+variable is a *site*, whose type states its shape, named dimensions (through
+[DimWit](https://github.com/dimwit-dev/dimwit)) and data type. The model reads
+like its mathematical definition. The features `x` are an input; the outcomes
+are a random variable like the parameters:
 
 ```scala
 trait Sample derives Label   // one entry per observation
 trait Feature derives Label  // one entry per feature
 
-object Alpha extends Site[Tensor0[Float32]]           // intercept
-object Beta  extends Site[Tensor1[Feature, Float32]]  // weights
-object Sigma extends Site[Tensor0[Float32]]           // noise scale
-object Y     extends Site[Tensor1[Sample, Float32]]   // outcomes
-```
+object regression extends Model:
+  object Alpha extends Site[Tensor0[Float32]]           // intercept
+  object Beta  extends Site[Tensor1[Feature, Float32]]  // weights
+  object Sigma extends Site[Tensor0[Float32]]           // noise scale
+  object Y     extends Site[Tensor1[Sample, Float32]]   // outcomes
 
-The model reads like its mathematical definition. The features `x` are an
-input; the outcomes are a random variable like the parameters:
-
-```scala
-def model(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
-  val alpha = Alpha ~ Normal(0f, 10f)
-  val beta  = Beta ~ Normal.isotropic(Tensor1(x.extent(Axis[Feature])).fill(0f), 10f)
-  val sigma = Sigma ~ HalfCauchy(0f, 5f)
-  val mu = x.dot(Axis[Feature])(beta) +! alpha   // +! broadcasts the scalar alpha
-  val y = Y ~ Normal.isotropic(mu, sigma)
-  (alpha = alpha, beta = beta, sigma = sigma, y = y)
+  def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
+    val alpha = Alpha ~ Normal(0f, 10f)
+    val beta  = Beta ~ Normal.isotropic(Tensor1(x.extent(Axis[Feature])).fill(0f), 10f)
+    val sigma = Sigma ~ HalfCauchy(0f, 5f)
+    val mu = x.dot(Axis[Feature])(beta) +! alpha   // +! broadcasts the scalar alpha
+    val y = Y ~ Normal.isotropic(mu, sigma)
+    (alpha = alpha, beta = beta, sigma = sigma, y = y)
 ```
 
 A likelihood that does not match what `Y` declares, e.g. because the features
@@ -59,12 +58,12 @@ where the model is used, not where it is defined:
 
 ```scala
 // a draw of all variables from the joint distribution: (alpha, beta, sigma, y)
-val draw = ForwardSampler.run(Key(0))(model(xData))
+val draw = ForwardSampler.run(Key(0))(regression(xData))
 
 // the posterior given the observed outcomes: Latent finds the unobserved
 // sites (alpha, beta, sigma), and NUTS draws from their posterior
 val latent = Latent.discover:
-  observe(Y := yData)(model(xData))
+  observe(regression.Y := yData)(regression(xData))
 val chain = NUTS.adapt(latent, Key(1), latent.init).sample(Key(2), 2000)
 
 chain.samples.map(_.sigma).stacked   // posterior draws of sigma, a Tensor1[Draw, Float32]

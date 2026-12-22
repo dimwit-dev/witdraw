@@ -47,12 +47,6 @@ object Mixture:
   trait Comp derives Label // k = 1..K mixture components
   trait Data derives Label // n = 1..N observations
 
-  object Theta
-      extends Site[Tensor1[Comp, Float32]] // mixing proportions (simplex)
-  object Mu extends Site[Tensor1[Comp, Float32]] // component locations
-  object Sigma extends Site[Tensor1[Comp, Float32]] // component scales (> 0)
-  object Y extends Site[Tensor1[Data, Float32]] // observations
-
   /** Values of the three parameters, e.g. the true values to simulate from. */
   type MixtureParams = (
       theta: Tensor1[Comp, Float32],
@@ -133,53 +127,63 @@ object Mixture:
 
   // -- the model --------------------------------------------------------
 
-  private def samplePriors(k: Int)(using ProbContext): MixtureParams =
-    val theta = Theta ~ Dirichlet(Tensor1(Axis[Comp] -> k).fill(1f))
-    val mu = Mu ~ Ordered(Normal(0f, 10f), Axis[Comp] -> k)
-    val sigma = Sigma ~ LogNormal(
-      Tensor1(Axis[Comp] -> k).fill(0f),
-      Tensor1(Axis[Comp] -> k).fill(2f)
-    )
-    (theta = theta, mu = mu, sigma = sigma)
-
-  /** The model over `k` components and `n` observations. Forward-sampling draws
-    * a fresh mixture sample; observing `Y` scores the marginal.
+  /** The mixture model: priors on theta, mu and sigma, and the observations
+    * y, with the component of each summed out.
     */
-  def model(k: Int, n: Int)(using ProbContext) =
-    val p = samplePriors(k)
-    val y = Y ~ MixtureLikelihood(p.theta, p.mu, p.sigma, n)
-    (theta = p.theta, mu = p.mu, sigma = p.sigma, y = y)
+  object mixture extends Model:
+    object Theta
+        extends Site[Tensor1[Comp, Float32]] // mixing proportions (simplex)
+    object Mu extends Site[Tensor1[Comp, Float32]] // component locations
+    object Sigma extends Site[Tensor1[Comp, Float32]] // component scales (> 0)
+    object Y extends Site[Tensor1[Data, Float32]] // observations
 
-  /** The model conditioned on an observed sample (`k` = number of components).
-    */
-  def observed(y: Tensor1[Data, Float32], k: Int)(using ProbContext) =
-    observe(Y := y)(model(k, y.shape(Axis[Data])))
+    private def samplePriors(k: Int)(using ProbContext): MixtureParams =
+      val theta = Theta ~ Dirichlet(Tensor1(Axis[Comp] -> k).fill(1f))
+      val mu = Mu ~ Ordered(Normal(0f, 10f), Axis[Comp] -> k)
+      val sigma = Sigma ~ LogNormal(
+        Tensor1(Axis[Comp] -> k).fill(0f),
+        Tensor1(Axis[Comp] -> k).fill(2f)
+      )
+      (theta = theta, mu = mu, sigma = sigma)
 
-  /** The latent sites of the model observed on `y`. `Latent` reads the
-    * constraints of the Stan model off the distributions: `theta` on the
-    * simplex (Dirichlet), `sigma` positive (LogNormal), `mu` increasing
-    * (Ordered).
-    */
-  def latent(y: Tensor1[Data, Float32], k: Int) =
-    Latent.discover(observed(y, k))
+    /** The model over `k` components and `n` observations. Forward-sampling draws
+      * a fresh mixture sample; observing `Y` scores the marginal.
+      */
+    def apply(k: Int, n: Int)(using ProbContext) =
+      val p = samplePriors(k)
+      val y = Y ~ MixtureLikelihood(p.theta, p.mu, p.sigma, n)
+      (theta = p.theta, mu = p.mu, sigma = p.sigma, y = y)
 
-  /** Draw parameters from their priors and simulate `n` points from a
-    * `k`-component mixture.
-    */
-  def generate(k: Int, n: Int)(
-      key: Key
-  ): (params: MixtureParams, path: Tensor1[Data, Float32]) =
-    val r = ForwardSampler.run(key)(model(k, n))
-    (
-      params = (theta = r.theta, mu = r.mu, sigma = r.sigma),
-      path = r.y
-    )
+    /** The model conditioned on an observed sample (`k` = number of components).
+      */
+    def observed(y: Tensor1[Data, Float32], k: Int)(using ProbContext) =
+      observe(Y := y)(apply(k, y.shape(Axis[Data])))
 
-  /** Simulate `n` points for fixed parameters. */
-  def simulate(params: MixtureParams, n: Int)(
-      key: Key
-  ): Tensor1[Data, Float32] =
-    MixtureLikelihood(params.theta, params.mu, params.sigma, n).sample(key)
+    /** The latent sites of the model observed on `y`. `Latent` reads the
+      * constraints of the Stan model off the distributions: `theta` on the
+      * simplex (Dirichlet), `sigma` positive (LogNormal), `mu` increasing
+      * (Ordered).
+      */
+    def latent(y: Tensor1[Data, Float32], k: Int) =
+      Latent.discover(observed(y, k))
+
+    /** Draw parameters from their priors and simulate `n` points from a
+      * `k`-component mixture.
+      */
+    def generate(k: Int, n: Int)(
+        key: Key
+    ): (params: MixtureParams, path: Tensor1[Data, Float32]) =
+      val r = ForwardSampler.run(key)(apply(k, n))
+      (
+        params = (theta = r.theta, mu = r.mu, sigma = r.sigma),
+        path = r.y
+      )
+
+    /** Simulate `n` points for fixed parameters. */
+    def simulate(params: MixtureParams, n: Int)(
+        key: Key
+    ): Tensor1[Data, Float32] =
+      MixtureLikelihood(params.theta, params.mu, params.sigma, n).sample(key)
 
   // -- runnable example ----------------------------------------------
 
@@ -194,15 +198,15 @@ object Mixture:
       sigma = Tensor1(Axis[Comp] -> 2).fromArray(Array(0.5f, 1.0f))
     )
 
-    val y = simulate(params, n = 80)(Key(1L))
+    val y = mixture.simulate(params, n = 80)(Key(1L))
 
-    val posterior = latent(y, k = 2)
+    val posterior = mixture.latent(y, k = 2)
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val atTruth = posterior.initWith(
-      Theta := params.theta,
-      Mu := params.mu,
-      Sigma := params.sigma
+      mixture.Theta := params.theta,
+      mixture.Mu := params.mu,
+      mixture.Sigma := params.sigma
     )
     println(
       f"joint log-density (marginal + priors) at the true parameters = ${posterior.modelLogDensity(atTruth).item}%.3f"

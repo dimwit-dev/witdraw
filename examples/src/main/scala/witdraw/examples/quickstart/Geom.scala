@@ -129,20 +129,24 @@ object Geom:
       )
     )
 
-  object Alpha extends Site[Tensor1[LatentDim, Float32]]
-  object Lm1 extends Site[Tensor1[Coord, Float32]]
-  object Lm2 extends Site[Tensor1[Coord, Float32]]
-
   val ssm: SSM = sphereSSM(200)
   val sigma = 0.05f
 
-  def model(using ProbContext) =
-    val alphaShape = Tensor1(Axis[LatentDim] -> ssm.rank)
-    val alpha = Alpha ~ Normal(alphaShape.fill(0f), alphaShape.fill(1f))
-    val mesh = ssm.instance(alpha)
-    val lm1 = Lm1 ~ NoisyPointOf(mesh, sigma)
-    val lm2 = Lm2 ~ NoisyPointOf(mesh, sigma)
-    (alpha = alpha, mesh = mesh, lm1 = lm1, lm2 = lm2)
+  /** The shape model: a shape from the SSM, and two landmarks observed on it
+    * with noise.
+    */
+  object shapeModel extends Model:
+    object Alpha extends Site[Tensor1[LatentDim, Float32]]
+    object Lm1 extends Site[Tensor1[Coord, Float32]]
+    object Lm2 extends Site[Tensor1[Coord, Float32]]
+
+    def apply()(using ProbContext) =
+      val alphaShape = Tensor1(Axis[LatentDim] -> ssm.rank)
+      val alpha = Alpha ~ Normal(alphaShape.fill(0f), alphaShape.fill(1f))
+      val mesh = ssm.instance(alpha)
+      val lm1 = Lm1 ~ NoisyPointOf(mesh, sigma)
+      val lm2 = Lm2 ~ NoisyPointOf(mesh, sigma)
+      (alpha = alpha, mesh = mesh, lm1 = lm1, lm2 = lm2)
 
   @main
   def runGeom(): Unit =
@@ -150,7 +154,7 @@ object Geom:
 
     val Seq(priorKey, dataKey, nutsKey) = Key(32).split(3)
 
-    val priorMeshes = ForwardSampler.sample(priorKey, 5)(model)
+    val priorMeshes = ForwardSampler.sample(priorKey, 5)(shapeModel())
     // one result per draw, each with its Mesh; the points of all draws,
     // stacked, are a Tensor3[Draw, Vertex, Coord, Float32]
     val xs = priorMeshes.map(_.mesh.points).stacked.select(Axis[Coord].at(0))
@@ -164,17 +168,21 @@ object Geom:
     )
     val data =
       ForwardSampler.run(dataKey):
-        observe(Alpha := alphaTrue):
-          model
+        observe(shapeModel.Alpha := alphaTrue):
+          shapeModel()
     println(s"landmarks: ${data.lm1}, ${data.lm2}")
     val logJointTrue = ModelScorer.run:
-      observe(Alpha := alphaTrue, Lm1 := data.lm1, Lm2 := data.lm2):
-        model
+      observe(
+        shapeModel.Alpha := alphaTrue,
+        shapeModel.Lm1 := data.lm1,
+        shapeModel.Lm2 := data.lm2
+      ):
+        shapeModel()
     println(f"log p(alpha_true, landmarks) = ${logJointTrue.item}%.6f")
 
     val latent = Latent.discover:
-      observe(Lm1 := data.lm1, Lm2 := data.lm2):
-        model
+      observe(shapeModel.Lm1 := data.lm1, shapeModel.Lm2 := data.lm2):
+        shapeModel()
     println(s"Latent sites: ${latent.sites.map(_.name).mkString(", ")}")
 
     val (warmupKey, sampleKey) = nutsKey.split2()

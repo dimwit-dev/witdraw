@@ -72,29 +72,32 @@ define for each axis of the tensor the label which this axis represents. In this
 ```scala
 trait Feature derives Label
 trait Sample derives Label
-
-object Alpha extends Site[Tensor0[Float32]]         // intercept
-object Beta extends Site[Tensor1[Feature, Float32]] // regression weights
-object Sigma extends Site[Tensor0[Float32]]         // noise scale (> 0)
-object Y extends Site[Tensor1[Sample, Float32]]     // outcomes
 ```
 
 ## Writing the model
 
-Let's write the above model using the sites we defined. 
-A model in WitDraw is a method that takes a `ProbContext` as a parameter. The `ProbContext` is a context that is provided later on to interpret the model when it is run. 
+A model in WitDraw is an object that extends `Model`. It holds its random
+variables, one site each, and an `apply` method that samples them. The method takes a
+`ProbContext` as a parameter: a context that is provided later on to
+interpret the model when it is run.
 
 ```scala
-def model(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
-  val alpha = Alpha ~ Normal(0f, 10f)
-  val beta = Beta ~ Normal.isotropic(
-    Tensor1(x.extent(Axis[Feature])).fill(0f),
-    10f
-  )
-  val sigma = Sigma ~ HalfCauchy(0f, 5f)
-  val mu = x.dot(Axis[Feature])(beta) +! alpha
-  val y = Y ~ Normal.isotropic(mu, sigma)
-  (alpha = alpha, beta = beta, sigma = sigma, y = y)
+object regression extends Model:
+  object Alpha extends Site[Tensor0[Float32]]         // intercept
+  object Beta extends Site[Tensor1[Feature, Float32]] // regression weights
+  object Sigma extends Site[Tensor0[Float32]]         // noise scale (> 0)
+  object Y extends Site[Tensor1[Sample, Float32]]     // outcomes
+
+  def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
+    val alpha = Alpha ~ Normal(0f, 10f)
+    val beta = Beta ~ Normal.isotropic(
+      Tensor1(x.extent(Axis[Feature])).fill(0f),
+      10f
+    )
+    val sigma = Sigma ~ HalfCauchy(0f, 5f)
+    val mu = x.dot(Axis[Feature])(beta) +! alpha
+    val y = Y ~ Normal.isotropic(mu, sigma)
+    (alpha = alpha, beta = beta, sigma = sigma, y = y)
 ```
 
 The line: 
@@ -123,6 +126,12 @@ values computed from other variables are ordinary code.
 The model returns a named tuple of all its variables. This is what
 `ForwardSampler` gives back, so naming the fields makes the samples easy to
 use.
+
+The variables belong to the model, as in the mathematics: outside the object
+we write `regression.Y`, the $y$ of the regression, and the site is named
+`regression.Y` in printouts and error messages. `regression(xData)`
+calls `apply`: it is the joint distribution $p(\theta, y \mid x)$ for the
+features `xData`.
 
 
 ## Features
@@ -156,11 +165,11 @@ As mentioned above, when the model is run, it needs a `ProbContext` to interpret
 *interpreter*. The simplest one is `ForwardSampler`, which runs the generative recipe: it draws each variable in turn, given the  values drawn before it. Each run is therefore one draw $(\alpha, \beta, \sigma, y)$ from the joint distribution.
 
 ```scala
-val priorPredictive = ForwardSampler.sample(priorKey, 5)(model(xData))
+val priorPredictive = ForwardSampler.sample(priorKey, 5)(regression(xData))
 ```
 
 `ForwardSampler.sample` runs the model 5 times, each with its own key split
-from `priorKey`; `ForwardSampler.run(key)(model)` runs it once. It gives a
+from `priorKey`; `ForwardSampler.run(key)(regression(xData))` runs it once. It gives a
 sequence of the model's results, one named tuple per draw; the 5 runs are one
 vectorised run of the model. To read the draws together, `stacked` stacks them
 along an axis `Draw`, field by field: `priorPredictive.stacked.y` is a
@@ -246,8 +255,8 @@ values. Here we fix the noise scale to 1 and let everything else vary:
 ```scala
 val withFixedSigma =
   ForwardSampler.sample(fixedKey, 5):
-    observe(Sigma := Tensor0(1f)):
-      model(xData)
+    observe(regression.Sigma := Tensor0(1f)):
+      regression(xData)
 ```
 
 ```scala
@@ -344,8 +353,12 @@ val sigmaTrue = Tensor0(0.8f)
 
 val yData =
   ForwardSampler.run(dataKey):
-    observe(Alpha := alphaTrue, Beta := betaTrue, Sigma := sigmaTrue):
-      model(xData)
+    observe(
+      regression.Alpha := alphaTrue,
+      regression.Beta := betaTrue,
+      regression.Sigma := sigmaTrue
+    ):
+      regression(xData)
   .y
 ```
 
@@ -358,12 +371,12 @@ Instead of drawing from the model, we can ask for its density at given values of
 ```scala
 val logDensity = ModelScorer.run:
   observe(
-    Y := yData,
-    Alpha := alphaTrue,
-    Beta := betaTrue,
-    Sigma := sigmaTrue
+    regression.Y := yData,
+    regression.Alpha := alphaTrue,
+    regression.Beta := betaTrue,
+    regression.Sigma := sigmaTrue
   ):
-    model(xData)
+    regression(xData)
 .item
 // logDensity: Float = -122.983185F
 ```
@@ -407,12 +420,12 @@ a function of the parameters alone. We can write it down directly, with
 def logJoint(alpha: Float, beta: Array[Float], sigma: Float): Float =
   ModelScorer.run:
     observe(
-      Y := yData,
-      Alpha := Tensor0(alpha),
-      Beta := Tensor1(Axis[Feature]).fromArray(beta),
-      Sigma := Tensor0(sigma)
+      regression.Y := yData,
+      regression.Alpha := Tensor0(alpha),
+      regression.Beta := Tensor1(Axis[Feature]).fromArray(beta),
+      regression.Sigma := Tensor0(sigma)
     ):
-      model(xData)
+      regression(xData)
   .item
 ```
 
@@ -423,7 +436,7 @@ $\beta = 0$, $\sigma = 1$, which explain the data much worse:
 logJoint(0.5f, Array(-1.5f, 2.0f), 0.8f)
 // res6: Float = -122.983185F
 logJoint(0f, Array(0f, 0f), 1f)
-// res7: Float = -446.39734F
+// res7: Float = -446.39737F
 ```
 
 ### Finding the parameters: `Latent`
@@ -432,13 +445,17 @@ As every inference algorithm needs to evaluate the log-density at many values of
 
 ```scala
 val latent = Latent.discover:
-  observe(Y := yData):
-    model(xData)
+  observe(regression.Y := yData):
+    regression(xData)
 ```
 
 ```scala
 latent.sites.map(_.name)
-// res8: Seq[String] = Vector("Alpha", "Beta", "Sigma")
+// res8: Seq[String] = Vector(
+//   "regression.Alpha",
+//   "regression.Beta",
+//   "regression.Sigma"
+// )
 ```
 
 `latent.logDensity` is then the function above. Its argument has the type
@@ -485,7 +502,7 @@ e.g. the posterior mean of $\beta$, $\frac{1}{S}\sum_s \beta^{(s)}$:
 
 ```scala
 posterior.beta.mean(Axis[Draw])
-// res9: Tensor[Tuple1[Feature], Float32] = [-1.4950398  1.9781525]
+// res9: Tensor[Tuple1[Feature], Float32] = [-1.4950397  1.9781526]
 ```
 
 ### Checking the result
@@ -599,8 +616,12 @@ and the runs are one vectorised run, as before:
 ```scala
 val replicated =
   ForwardSampler.sample(replicateKey, nutsChain): s =>
-    observe(Alpha := s.alpha, Beta := s.beta, Sigma := s.sigma):
-      model(xData)
+    observe(
+      regression.Alpha := s.alpha,
+      regression.Beta := s.beta,
+      regression.Sigma := s.sigma
+    ):
+      regression(xData)
 ```
 
 A *posterior predictive check* compares the replicated data sets with the
@@ -634,99 +655,186 @@ value well away from both.
 
 ## Composing models
 
-`model` above tells the whole story in one method. But the joint density has
-two parts, the prior $p(\theta)$ and the likelihood $p(y \mid \theta, x)$, and
-as models grow it helps to write them as separate parts of the program, for
-example to try a likelihood with different priors. Since a model is an
-ordinary method, this is ordinary Scala: a part of a model is a method with a
-`(using ProbContext)` parameter, and calling it from another model runs it in
-the same context.
+`regression` above tells the whole story in one method. As models grow, it
+helps to write them in parts. There are two kinds of parts, and the question
+that tells them apart is: *does the part bring new random variables?*
 
-The prior, $p(\theta) = p(\alpha)\, p(\beta)\, p(\sigma)$, samples the
-parameters and returns them as a named tuple:
+- A part that is a factor of the model's distribution, such as the prior
+  $p(\theta)$ or the likelihood $p(y \mid \theta, x)$, brings no new variables:
+  it describes variables the model already has. It is a method of the model,
+  and samples the model's sites.
+- A part with random variables of its own, such as a linear predictor with
+  its own weights, is a model itself. A larger model is built from such
+  models, each with its own sites.
 
-```scala
-type Params = (alpha: Alpha.Value, beta: Beta.Value, sigma: Sigma.Value)
+### Parts of one model: prior and likelihood
 
-def prior(nFeatures: Int)(using ProbContext): Params =
-  val alpha = Alpha ~ Normal(0f, 10f)
-  val beta = Beta ~ Normal.isotropic(
-    Tensor1(Axis[Feature] -> nFeatures).fill(0f),
-    10f
-  )
-  val sigma = Sigma ~ HalfCauchy(0f, 5f)
-  (alpha = alpha, beta = beta, sigma = sigma)
-```
-
-The likelihood, $p(y \mid \theta, x)$, takes the parameters as ordinary
-tensors. Like the bar in $p(y \mid \theta, x)$, its signature says that it
-depends on the parameters, without knowing where they come from:
+The joint density of the regression has two factors, the prior
+$p(\theta) = p(\alpha)\, p(\beta)\, p(\sigma)$ and the likelihood
+$p(y \mid \theta, x)$. Written as separate methods, they let us try the same
+likelihood with different priors. Here is the regression again, written in
+parts:
 
 ```scala
-def likelihood(
-    x: Tensor2[Sample, Feature, Float32],
-    params: Params
-)(using ProbContext) =
-  val mu = x.dot(Axis[Feature])(params.beta) +! params.alpha
-  Y ~ Normal.isotropic(mu, params.sigma)
+object factoredRegression extends Model:
+  object Alpha extends Site[Tensor0[Float32]]
+  object Beta extends Site[Tensor1[Feature, Float32]]
+  object Sigma extends Site[Tensor0[Float32]]
+  object Y extends Site[Tensor1[Sample, Float32]]
+
+  type Params = (alpha: Alpha.Value, beta: Beta.Value, sigma: Sigma.Value)
+
+  // p(θ): samples the parameters and returns them as a named tuple
+  def vaguePrior(nFeatures: Int)(using ProbContext): Params =
+    val alpha = Alpha ~ Normal(0f, 10f)
+    val beta = Beta ~ Normal.isotropic(
+      Tensor1(Axis[Feature] -> nFeatures).fill(0f),
+      10f
+    )
+    val sigma = Sigma ~ HalfCauchy(0f, 5f)
+    (alpha = alpha, beta = beta, sigma = sigma)
+
+  // p(y | θ, x): the parameters are ordinary tensors
+  def likelihood(x: Tensor2[Sample, Feature, Float32], params: Params)(using
+      ProbContext
+  ) =
+    val mu = x.dot(Axis[Feature])(params.beta) +! params.alpha
+    Y ~ Normal.isotropic(mu, params.sigma)
+
+  // p(θ) p(y | θ, x), for a prior of our choice
+  def apply(x: Tensor2[Sample, Feature, Float32], prior: ProbProg[Params])(using
+      ProbContext
+  ) =
+    val params = prior
+    val y = likelihood(x, params)
+    (alpha = params.alpha, beta = params.beta, sigma = params.sigma, y = y)
 ```
 
-The full model is their product, $p(\theta)\, p(y \mid \theta, x)$: it runs
-the prior, then the likelihood with the parameters the prior returned. It
-takes the prior as a parameter, so that we can swap it. A
-model passed around as a value has the type `ProbProg[A]`, short for the
-context function type `ProbContext ?=> A`. Writing `prior` inside the model
-runs it, in the model's own context:
+The likelihood takes the parameters as ordinary tensors. Like the bar in
+$p(y \mid \theta, x)$, its signature says that it depends on the parameters,
+without knowing where they come from. The full model, `apply`, is their
+product: it runs the prior, then the likelihood with the parameters the
+prior returned. It takes the prior as an input, so that we can swap it. A
+program passed around as a value has the type `ProbProg[A]`, short for the
+context function type `ProbContext ?=> A`. Writing `prior` inside `apply`
+runs it, in the model's own context.
 
-```scala
-def regression(
-    x: Tensor2[Sample, Feature, Float32],
-    prior: ProbProg[Params]
-)(using ProbContext) =
-  val params = prior
-  val y = likelihood(x, params)
-  (alpha = params.alpha, beta = params.beta, sigma = params.sigma, y = y)
-```
-
-`regression(xData, prior(nFeatures))` contains the same sites with the same
-distributions as `model(xData)`, so it can be used in exactly the same way,
-from `ForwardSampler` to `Latent.discover` and NUTS. For example, both give
-the same log-density at the true parameter values:
+`factoredRegression` is a model of its own, with its own sites, but it has the
+same distributions as `regression`. Both give the same log-density at the
+true parameter values:
 
 ```scala
 val nFeatures = xData.shape(Axis[Feature])
 // nFeatures: Int = 2
 
-def logDensityAtTruth(m: ProbProg[Any]): Float =
-  ModelScorer.run:
-    observe(Y := yData, Alpha := alphaTrue, Beta := betaTrue, Sigma := sigmaTrue):
-      m
-  .item
+val inOne = ModelScorer.run:
+  observe(
+    regression.Y := yData,
+    regression.Alpha := alphaTrue,
+    regression.Beta := betaTrue,
+    regression.Sigma := sigmaTrue
+  )(regression(xData))
+// inOne: Tensor[EmptyTuple, Float32] = -122.983185
 
-(logDensityAtTruth(model(xData)), logDensityAtTruth(regression(xData, prior(nFeatures))))
+val inParts = ModelScorer.run:
+  import factoredRegression.{Alpha, Beta, Sigma, Y, vaguePrior}
+  observe(Y := yData, Alpha := alphaTrue, Beta := betaTrue, Sigma := sigmaTrue):
+    factoredRegression(xData, vaguePrior(nFeatures))
+// inParts: Tensor[EmptyTuple, Float32] = -122.983185
+
+(inOne.item, inParts.item)
 // res13: Tuple2[Float, Float] = (-122.983185F, -122.983185F)
 ```
 
-Because the prior is a parameter of `regression`, trying a different prior
-does not touch the likelihood. Any program that yields `Params` fits,
-for example one with tighter priors on the weights:
+Trying a different prior does not touch the likelihood. Any program that
+samples the parameters and returns `Params` fits, for example one with
+tighter priors on the weights. It describes the same variables, so it
+samples the same sites. In a program of our own it would be one more method
+of `factoredRegression`; written outside, as here, it names the sites with
+the model's name:
 
 ```scala
-def tightPrior(nFeatures: Int)(using ProbContext): Params =
-  val alpha = Alpha ~ Normal(0f, 10f)
-  val beta = Beta ~ Normal.isotropic(
+def tightPrior(nFeatures: Int)(using ProbContext): factoredRegression.Params =
+  val alpha = factoredRegression.Alpha ~ Normal(0f, 10f)
+  val beta = factoredRegression.Beta ~ Normal.isotropic(
     Tensor1(Axis[Feature] -> nFeatures).fill(0f),
     1f
   )
-  val sigma = Sigma ~ HalfCauchy(0f, 5f)
+  val sigma = factoredRegression.Sigma ~ HalfCauchy(0f, 5f)
   (alpha = alpha, beta = beta, sigma = sigma)
 
 val tightSamples = priorKey.split(5).map { k =>
-  ForwardSampler.run(k)(regression(xData, tightPrior(nFeatures)))
+  ForwardSampler.run(k)(factoredRegression(xData, tightPrior(nFeatures)))
 }
 ```
 
-Two things to keep in mind when composing:
+With either prior, the draws, the observations and the posterior are about
+the same variables, `factoredRegression.Alpha` and so on: a different prior
+is a different distribution on the same $\theta$, not a new $\theta$.
+
+### Models built from models
+
+A part with variables of its own is a model. Suppose the noise is not the
+same for every sample, but grows or shrinks with the features: its log is
+linear in the features, just like the mean,
+
+$$
+y_n \sim \mathcal{N}\big(a + x_n^\top b,\; \exp(c + x_n^\top d)\big).
+$$
+
+The mean and the log-scale are two linear predictors, each with an intercept
+and weights of its own. We write the linear predictor once, as a trait that
+extends `Model`, and use it twice:
+
+```scala
+trait Linear extends Model:
+  object Intercept extends Site[Tensor0[Float32]]
+  object Weights extends Site[Tensor1[Feature, Float32]]
+
+  def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
+    val intercept = Intercept ~ Normal(0f, 1f)
+    val weights = Weights ~ Normal.isotropic(
+      Tensor1(x.extent(Axis[Feature])).fill(0f),
+      1f
+    )
+    x.dot(Axis[Feature])(weights) +! intercept
+
+object heteroscedastic extends Model:
+  object mean extends Linear
+  object logScale extends Linear
+  object Y extends Site[Tensor1[Sample, Float32]]
+
+  def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
+    val mu = mean(x)
+    val sigma = logScale(x).exp
+    Y ~ Normal(mu, sigma)
+```
+
+Each object that extends `Linear` is one instance of it, with its own sites,
+named by its path in the model. The combined model is used like any other;
+here are the sites it has to infer:
+
+```scala
+val heteroLatent = Latent.discover:
+  observe(heteroscedastic.Y := yData)(heteroscedastic(xData))
+// heteroLatent: Latent {
+  type Result >: Tensor[Tuple1[Sample], Float32] <: Tensor[Tuple1[Sample], Float32]
+} = witdraw.Latent$$anon$4@7223bcde
+
+heteroLatent.sites.map(_.name)
+// res14: Seq[String] = Vector(
+//   "heteroscedastic.mean.Intercept",
+//   "heteroscedastic.mean.Weights",
+//   "heteroscedastic.logScale.Intercept",
+//   "heteroscedastic.logScale.Weights"
+// )
+```
+
+Any model can become a part of a larger one unchanged: `regression` could be
+an object inside a model of several studies, and its sites would then be
+named by that path.
+
+Things to keep in mind when composing:
 
 - A part that samples sites needs a `ProbContext`, so it can only be called
   from a model, a handler or an interpreter. Calling it anywhere else is a
@@ -734,7 +842,14 @@ Two things to keep in mind when composing:
 - A site is identified by its object: two different objects are different
   sites, even if they share a name. Each site may be sampled only once per
   run when it is observed, traced or inferred; there, sampling it twice is an
-  error.
+  error. This is why a part used twice must be a model: each use needs sites
+  of its own.
+- Data is an argument of `apply`, never of the model's constructor: each new
+  instance of a model has new sites, so observations of one instance do not
+  apply to another.
+- A model without inputs is called with empty parentheses, `m()`. Passing `m`
+  itself compiles, but as a program that samples nothing; `observe` then
+  reports that the model samples no sites.
 
 ## Summary: from mathematics to code
 
@@ -743,12 +858,13 @@ each has a direct counterpart in the code:
 
 | Mathematics | Code |
 | --- | --- |
-| The joint distribution $p(\theta, y \mid x)$ | `model(xData)` |
-| A draw $(\theta, y) \sim p(\theta, y \mid x)$ | `ForwardSampler.run(key)(model(xData))` |
-| A draw $y \sim p(y \mid \theta, x)$ for fixed $\theta$ | `ForwardSampler.run(key)(observe(Alpha := …, …)(model(xData)))` |
-| The log-density $\log p(\theta, y \mid x)$ at given values | `ModelScorer.run(observe(Y := …, Alpha := …, …)(model(xData)))` |
-| $\theta \mapsto \log p(\theta, y_\text{obs} \mid x)$, the log posterior up to a constant | `latent.logDensity`, with `latent = Latent.discover(observe(Y := yData)(model(xData)))` |
+| The joint distribution $p(\theta, y \mid x)$ | `regression(xData)` |
+| A draw $(\theta, y) \sim p(\theta, y \mid x)$ | `ForwardSampler.run(key)(regression(xData))` |
+| A draw $y \sim p(y \mid \theta, x)$ for fixed $\theta$ | `ForwardSampler.run(key)(observe(regression.Alpha := …, …)(regression(xData)))` |
+| The log-density $\log p(\theta, y \mid x)$ at given values | `ModelScorer.run(observe(regression.Y := …, regression.Alpha := …, …)(regression(xData)))` |
+| $\theta \mapsto \log p(\theta, y_\text{obs} \mid x)$, the log posterior up to a constant | `latent.logDensity`, with `latent = Latent.discover(observe(regression.Y := yData)(regression(xData)))` |
 | Draws $\theta^{(s)} \sim p(\theta \mid y_\text{obs}, x)$ | `NUTS.adapt(latent, …).sample(…).samples` |
 | Posterior means, standard deviations, credible intervals | `summary(chains)(…)` |
-| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain)(s => observe(Alpha := s.alpha, …)(model(xData)))` |
-| Prior times likelihood, $p(\theta)\, p(y \mid \theta, x)$ | `regression(xData, prior(nFeatures))`, which runs `prior`, then `likelihood` |
+| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain)(s => observe(regression.Alpha := s.alpha, …)(regression(xData)))` |
+| Prior times likelihood, $p(\theta)\, p(y \mid \theta, x)$ | `factoredRegression(xData, vaguePrior(nFeatures))`, which runs the prior, then `likelihood` |
+| A part with variables of its own, e.g. a linear predictor | a model: `object mean extends Linear` inside `heteroscedastic` |

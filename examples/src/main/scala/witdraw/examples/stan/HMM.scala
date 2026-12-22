@@ -60,15 +60,6 @@ object HMM:
 
   private val nStates = 3
 
-  object Mu extends Site[Tensor1[State, Float32]] // emission means
-  object Sigma extends Site[Tensor0[Float32]] // shared emission sd (> 0)
-  object Rho extends Site[Tensor1[State, Float32]] // initial-state simplex
-  object Gamma
-      extends Site[
-        Tensor2[State, Prime[State], Float32]
-      ] // transition matrix, rows simplex
-  object Y extends Site[Tensor1[Time, Float32]] // observed sequence
-
   /** Values of the four parameters, e.g. the true values to simulate from. */
   type HMMParams = (
       mu: Tensor1[State, Float32],
@@ -175,50 +166,63 @@ object HMM:
 
   // -- the model ------------------------------------------------------
 
-  private def samplePriors(using ProbContext): HMMParams =
-    val mu = Mu ~ Ordered(Normal(0f, 1f), Axis[State] -> nStates)
-    val sigma = Sigma ~ HalfNormal(Tensor0(0f), Tensor0(1f))
-    val rho = Rho ~ Dirichlet(Tensor1(Axis[State] -> nStates).fill(1f))
-    val gamma = Gamma ~ RowwiseUniformSimplex()
-    (mu = mu, sigma = sigma, rho = rho, gamma = gamma)
-
-  /** The model over a length-`n` sequence. Forward-sampling it draws a fresh
-    * HMM path; observing `Y` scores `hmm_marginal`.
+  /** The hidden Markov model: priors on the parameters, and the observed
+    * sequence y with the hidden states summed out.
     */
-  def model(n: Int)(using ProbContext) =
-    val p = samplePriors
-    val y = Y ~ HMMMarginal(p.mu, p.sigma, p.rho, p.gamma, n)
-    (mu = p.mu, sigma = p.sigma, rho = p.rho, gamma = p.gamma, y = y)
+  object hmm extends Model:
+    object Mu extends Site[Tensor1[State, Float32]] // emission means
+    object Sigma extends Site[Tensor0[Float32]] // shared emission sd (> 0)
+    object Rho extends Site[Tensor1[State, Float32]] // initial-state simplex
+    object Gamma
+        extends Site[
+          Tensor2[State, Prime[State], Float32]
+        ] // transition matrix, rows simplex
+    object Y extends Site[Tensor1[Time, Float32]] // observed sequence
 
-  /** The model conditioned on an observed sequence — the entry point for
-    * inference.
-    */
-  def observed(y: Tensor1[Time, Float32])(using ProbContext) =
-    observe(Y := y)(model(y.shape(Axis[Time])))
+    private def samplePriors(using ProbContext): HMMParams =
+      val mu = Mu ~ Ordered(Normal(0f, 1f), Axis[State] -> nStates)
+      val sigma = Sigma ~ HalfNormal(Tensor0(0f), Tensor0(1f))
+      val rho = Rho ~ Dirichlet(Tensor1(Axis[State] -> nStates).fill(1f))
+      val gamma = Gamma ~ RowwiseUniformSimplex()
+      (mu = mu, sigma = sigma, rho = rho, gamma = gamma)
 
-  /** The latent sites of the model observed on `y`. `Latent` reads the
-    * constraints of the Stan model off the distributions: `mu` increasing
-    * (Ordered), `sigma` positive (HalfNormal), `rho` and every row of `gamma`
-    * on the simplex (Dirichlet, RowwiseUniformSimplex).
-    */
-  def latent(y: Tensor1[Time, Float32]) =
-    Latent.discover(observed(y))
+    /** The model over a length-`n` sequence. Forward-sampling it draws a fresh
+      * HMM path; observing `Y` scores `hmm_marginal`.
+      */
+    def apply(n: Int)(using ProbContext) =
+      val p = samplePriors
+      val y = Y ~ HMMMarginal(p.mu, p.sigma, p.rho, p.gamma, n)
+      (mu = p.mu, sigma = p.sigma, rho = p.rho, gamma = p.gamma, y = y)
 
-  /** Draw parameters from their priors and simulate a length-`n` sequence. */
-  def generate(n: Int)(
-      key: Key
-  ): (params: HMMParams, path: Tensor1[Time, Float32]) =
-    val r = ForwardSampler.run(key)(model(n))
-    (
-      params = (mu = r.mu, sigma = r.sigma, rho = r.rho, gamma = r.gamma),
-      path = r.y
-    )
+    /** The model conditioned on an observed sequence — the entry point for
+      * inference.
+      */
+    def observed(y: Tensor1[Time, Float32])(using ProbContext) =
+      observe(Y := y)(apply(y.shape(Axis[Time])))
 
-  /** Simulate a length-`n` sequence for fixed parameters. */
-  def simulate(params: HMMParams, n: Int)(key: Key): Tensor1[Time, Float32] =
-    HMMMarginal(params.mu, params.sigma, params.rho, params.gamma, n).sample(
-      key
-    )
+    /** The latent sites of the model observed on `y`. `Latent` reads the
+      * constraints of the Stan model off the distributions: `mu` increasing
+      * (Ordered), `sigma` positive (HalfNormal), `rho` and every row of `gamma`
+      * on the simplex (Dirichlet, RowwiseUniformSimplex).
+      */
+    def latent(y: Tensor1[Time, Float32]) =
+      Latent.discover(observed(y))
+
+    /** Draw parameters from their priors and simulate a length-`n` sequence. */
+    def generate(n: Int)(
+        key: Key
+    ): (params: HMMParams, path: Tensor1[Time, Float32]) =
+      val r = ForwardSampler.run(key)(apply(n))
+      (
+        params = (mu = r.mu, sigma = r.sigma, rho = r.rho, gamma = r.gamma),
+        path = r.y
+      )
+
+    /** Simulate a length-`n` sequence for fixed parameters. */
+    def simulate(params: HMMParams, n: Int)(key: Key): Tensor1[Time, Float32] =
+      HMMMarginal(params.mu, params.sigma, params.rho, params.gamma, n).sample(
+        key
+      )
 
   // -- runnable example ---------------------------------------------------
 
@@ -239,16 +243,16 @@ object HMM:
         )
     )
 
-    val y = simulate(params, n = 60)(Key(1L))
+    val y = hmm.simulate(params, n = 60)(Key(1L))
 
-    val posterior = latent(y)
+    val posterior = hmm.latent(y)
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val atTruth = posterior.initWith(
-      Mu := params.mu,
-      Sigma := params.sigma,
-      Rho := params.rho,
-      Gamma := params.gamma
+      hmm.Mu := params.mu,
+      hmm.Sigma := params.sigma,
+      hmm.Rho := params.rho,
+      hmm.Gamma := params.gamma
     )
     println(
       f"joint log-density (hmm_marginal + priors) at the true parameters = ${posterior.modelLogDensity(atTruth).item}%.3f"

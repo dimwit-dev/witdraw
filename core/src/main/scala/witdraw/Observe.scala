@@ -62,8 +62,14 @@ private[witdraw] def intercept[A, X](
   )
 
   for site <- bySite.keys if !sampled.contains(site) do
+    val found =
+      if sampled.isEmpty then
+        // usually a model object passed without calling it: Scala accepts
+        // `m` for a ProbProg, as a program that returns the object
+        "The model samples no sites at all: was a model passed without " +
+          "calling it, e.g. `m` instead of `m()` or `m(x)`?"
+      else s"Sites in the model: ${sampled.map(_.name).mkString(", ")}."
     throw IllegalArgumentException(
-      s"Site '${site.name}' is $what, but the model never samples it. " +
-        s"Sites in the model: ${sampled.map(_.name).mkString(", ")}."
+      s"Site '${site.name}' is $what, but the model never samples it. $found"
     )
   result

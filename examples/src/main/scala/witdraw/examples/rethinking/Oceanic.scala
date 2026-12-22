@@ -13,54 +13,59 @@ object OceanicExample:
 
   trait Society derives Label
 
-  object NumTools extends Site[Tensor1[Society, Int32]]
-  object SocietyIntercept extends Site[Tensor1[Society, Float32]]
-  object GlobalIntercept extends Site[Tensor0[Float32]]
-  object SocietySlope extends Site[Tensor0[Float32]]
-  object Eta2 extends Site[Tensor0[Float32]]
-  object Rho2 extends Site[Tensor0[Float32]]
+  /** The number of tools of each society: a Poisson regression on the log
+    * population, with society intercepts correlated by distance (a Gaussian
+    * process).
+    */
+  object tools extends Model:
+    object NumTools extends Site[Tensor1[Society, Int32]]
+    object SocietyIntercept extends Site[Tensor1[Society, Float32]]
+    object GlobalIntercept extends Site[Tensor0[Float32]]
+    object SocietySlope extends Site[Tensor0[Float32]]
+    object Eta2 extends Site[Tensor0[Float32]]
+    object Rho2 extends Site[Tensor0[Float32]]
 
-  def model(
-      population: Tensor1[Society, Float32],
-      distances: Tensor2[Society, Prime[Society], Float32]
-  )(using ProbContext) =
-    val numSocieties = 10
-    val globalIntercept =
-      GlobalIntercept ~ Normal(Tensor0(0.0f), Tensor0(10.0f))
+    def apply(
+        population: Tensor1[Society, Float32],
+        distances: Tensor2[Society, Prime[Society], Float32]
+    )(using ProbContext) =
+      val numSocieties = 10
+      val globalIntercept =
+        GlobalIntercept ~ Normal(Tensor0(0.0f), Tensor0(10.0f))
 
-    val eta2: Tensor0[Float32] =
-      Eta2 ~ HalfCauchy(Tensor0(0.0f), Tensor0(1.0f))
+      val eta2: Tensor0[Float32] =
+        Eta2 ~ HalfCauchy(Tensor0(0.0f), Tensor0(1.0f))
 
-    val rho2: Tensor0[Float32] =
-      Rho2 ~ HalfCauchy(Tensor0(0.0f), Tensor0(1.0f))
+      val rho2: Tensor0[Float32] =
+        Rho2 ~ HalfCauchy(Tensor0(0.0f), Tensor0(1.0f))
 
-    val squaredists = distances * distances
-    val K: Tensor2[Society, Prime[Society], Float32] =
-      eta2 *! (-rho2 *! squaredists).exp + Tensor2(
-        Axis[Society] -> numSocieties
-      ).eye *! Tensor0(0.01f)
+      val squaredists = distances * distances
+      val K: Tensor2[Society, Prime[Society], Float32] =
+        eta2 *! (-rho2 *! squaredists).exp + Tensor2(
+          Axis[Society] -> numSocieties
+        ).eye *! Tensor0(0.01f)
 
-    val societyIntercept = SocietyIntercept ~ MVNormal(
-      mean = Tensor1(Axis[Society] -> numSocieties).fill(0f),
-      covariance = K
-    )
+      val societyIntercept = SocietyIntercept ~ MVNormal(
+        mean = Tensor1(Axis[Society] -> numSocieties).fill(0f),
+        covariance = K
+      )
 
-    val societySlope = SocietySlope ~ Normal(Tensor0(0f), Tensor0(1f))
+      val societySlope = SocietySlope ~ Normal(Tensor0(0f), Tensor0(1f))
 
-    val logToolRate =
-      globalIntercept +! societyIntercept + societySlope *! population.log
-    val toolRate = logToolRate.exp
+      val logToolRate =
+        globalIntercept +! societyIntercept + societySlope *! population.log
+      val toolRate = logToolRate.exp
 
-    val numTools = NumTools ~ Poisson(toolRate)
+      val numTools = NumTools ~ Poisson(toolRate)
 
-    (
-      globalIntercept = globalIntercept,
-      societyIntercept = societyIntercept,
-      societySlope = societySlope,
-      eta2 = eta2,
-      rho2 = rho2,
-      numTools = numTools
-    )
+      (
+        globalIntercept = globalIntercept,
+        societyIntercept = societyIntercept,
+        societySlope = societySlope,
+        eta2 = eta2,
+        rho2 = rho2,
+        numTools = numTools
+      )
 
   @main
   def runOceanicExample(): Unit =
@@ -117,7 +122,7 @@ object OceanicExample:
     // eta2 and rho2 are the scale and decay rate of the covariance kernel,
     // so both have HalfCauchy priors, and Latent samples them on the log scale.
     val posterior = Latent.discover:
-      observe(NumTools := numTools)(model(population, distances))
+      observe(tools.NumTools := numTools)(tools(population, distances))
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numWarmup = 200

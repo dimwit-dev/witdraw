@@ -4,14 +4,14 @@ import dimwit.*
 import dimwit.stats.*
 import dimwit.tensortree.TreeOf.ops.*
 
-class ComponentSuite extends munit.FunSuite:
+class ModelSuite extends munit.FunSuite:
 
   override def beforeAll(): Unit = dimwit.initialize()
 
   trait Time derives Label
 
   /** One media channel: a positive effect per unit of spend. */
-  trait Channel extends Component:
+  trait Channel extends Model:
     object Effect extends Site[Tensor0[Float32]]
 
     /** The contribution of the spend, and the channel's values. */
@@ -24,7 +24,7 @@ class ComponentSuite extends munit.FunSuite:
   object Channel:
     case class Values(effect: Tensor0[Float32])
 
-  trait Media extends Component:
+  trait Media extends Model:
     object tv extends Channel
     object radio extends Channel
     object Noise extends Site[Tensor0[Float32]]
@@ -56,7 +56,7 @@ class ComponentSuite extends munit.FunSuite:
     val y = Y ~ Normal.isotropic(t.output + r.output, noise)
     (y = y, values = Media.Values(t.values, r.values, noise))
 
-  test("sites are named by the path of their components"):
+  test("sites are named by the path of their models"):
     assertEquals(tv.Effect.name, "media.tv.Effect")
     assertEquals(radio.Effect.name, "media.radio.Effect")
     assertEquals(Noise.name, "media.Noise")
@@ -72,7 +72,7 @@ class ComponentSuite extends munit.FunSuite:
         override def name = s"region$i"
     assertEquals(regions.map(_.Effect.name), Seq("region0.Effect", "region1.Effect"))
 
-  test("a component can be used several times, each with its own sites"):
+  test("a model can be used several times, each with its own sites"):
     assertNotEquals[SiteDef[?, ?], SiteDef[?, ?]](tv.Effect, radio.Effect)
     val (_, tr) = ForwardSampler.run(Key(0))(withTrace(model))
     assertEquals(tr.sites, Seq(tv.Effect, radio.Effect, Noise, Y))
@@ -81,7 +81,7 @@ class ComponentSuite extends munit.FunSuite:
       "Trace(media.tv.Effect, media.radio.Effect, media.Noise, Y)"
     )
 
-  test("sites of components work with observe and Latent"):
+  test("sites of models work with observe and Latent"):
     val latent = Latent.discover:
       observe(Y := yData)(model)
     assertEquals(latent.sites, Seq(tv.Effect, radio.Effect, Noise))
@@ -107,15 +107,32 @@ class ComponentSuite extends munit.FunSuite:
           tv(tvSpend)
     assert(e.getMessage.contains("'media.tv.Effect'"), e.getMessage)
 
+  object standalone extends Model:
+    object Effect extends Site[Tensor0[Float32]]
+    def apply()(using ProbContext) = Effect ~ HalfNormal(0f, 1f)
+
+  test("observing a model passed without calling it explains the mistake"):
+    // `standalone` instead of `standalone()` compiles: a ProbProg that
+    // returns the object and samples nothing
+    val e = intercept[IllegalArgumentException]:
+      ForwardSampler.run(Key(0)):
+        observe(standalone.Effect := Tensor0(1f))(standalone)
+    assert(e.getMessage.contains("samples no sites at all"), e.getMessage)
+    assert(e.getMessage.contains("`m()`"), e.getMessage)
+    // called, it works
+    val ok = ForwardSampler.run(Key(0)):
+      observe(standalone.Effect := Tensor0(1f))(standalone())
+    assertEquals(ok.item, 1f)
+
   def mediaValues(tv: Float, radio: Float, noise: Float) =
     Media.Values(Channel.Values(Tensor0(tv)), Channel.Values(Tensor0(radio)), Tensor0(noise))
 
-  test("a component returns its values as a typed record, in a forward run"):
+  test("a model returns its values as a typed record, in a forward run"):
     val (result, tr) = ForwardSampler.run(Key(0))(withTrace(model))
     assertEquals(result.values.tv.effect.item, tr(tv.Effect).item)
     assertEquals(result.values.noise.item, tr(Noise).item)
 
-  test("a component returns its values as a typed record, in the posterior"):
+  test("a model returns its values as a typed record, in the posterior"):
     val latent = Latent.discover:
       observe(Y := yData)(model)
     // the record also gives the observations, e.g. for a starting point

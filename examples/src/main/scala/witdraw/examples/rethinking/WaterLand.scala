@@ -19,16 +19,21 @@ import witdraw.ProbContext
 
 object WaterLandExample:
 
-  object WaterProp extends Site[Tensor0[Float32]]
-  object WaterCount extends Site[Tensor0[Int32]]
+  /** Tossing a globe `numTosses` times: the proportion of water on its
+    * surface, and how often it lands on water.
+    */
+  object globeTossing extends Model:
+    object WaterProp extends Site[Tensor0[Float32]]
+    object WaterCount extends Site[Tensor0[Int32]]
 
-  def model(numTosses: Int)(using ProbContext) =
-    val wp = WaterProp ~ Uniform(0f, 1f)
-    val wc = WaterCount ~ Binomial(numTosses, Prob(wp))
-    (waterProp = wp, waterCount = wc)
+    def apply(numTosses: Int)(using ProbContext) =
+      val wp = WaterProp ~ Uniform(0f, 1f)
+      val wc = WaterCount ~ Binomial(numTosses, Prob(wp))
+      (waterProp = wp, waterCount = wc)
 
   @main
   def runWaterLand(): Unit =
+    import globeTossing.{WaterCount, WaterProp}
     dimwit.initialize()
     val numTosses = 9
     val waterCountData = Tensor0(6)
@@ -37,13 +42,13 @@ object WaterLandExample:
     val Seq(priorKey, warmupKey, sampleKey, predictiveKey) = Key(42).split(4)
 
     val samples = ForwardSampler.sample(priorKey, 1000):
-      model(numTosses)
+      globeTossing(numTosses)
 
     // stacked field by field along Draw: each a Tensor1[Draw, ...]
     val prior = samples.stacked
 
     def conditioned(using ProbContext) =
-      observe(WaterCount := waterCountData)(model(numTosses))
+      observe(WaterCount := waterCountData)(globeTossing(numTosses))
 
     val latent = Latent.discover(conditioned)
     println(s"Latent sites: ${latent.sites.map(_.name).mkString(", ")}")
@@ -69,7 +74,10 @@ object WaterLandExample:
     val posteriorPredictive = predictiveKey
       .split(chains.size)
       .zip(chains)
-      .flatMap((key, chain) => ForwardSampler.sample(key, chain)(s => observe(WaterProp := s.waterProp)(model(numTosses))))
+      .flatMap((key, chain) =>
+        ForwardSampler.sample(key, chain): s =>
+          observe(WaterProp := s.waterProp)(globeTossing(numTosses))
+      )
       .stacked
 
     def histogram(values: Tensor1[Draw, Float32], title: String) =

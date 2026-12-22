@@ -19,25 +19,26 @@ object Quickstart:
   trait Feature derives Label
   trait Sample derives Label
 
-  // one site per random variable: alpha, beta, sigma and y
-  object Alpha extends Site[Tensor0[Float32]] // intercept
-  object Beta extends Site[Tensor1[Feature, Float32]] // regression weights
-  object Sigma extends Site[Tensor0[Float32]] // noise scale (> 0)
-  object Y extends Site[Tensor1[Sample, Float32]] // outcomes
-
-  /** The joint distribution p(alpha, beta, sigma, y | x): one `~` statement
-    * per line of the model, the one for `Y` covering all samples at once.
+  /** The joint distribution p(alpha, beta, sigma, y | x): the model's random
+    * variables, one site each, and its `apply`, with one `~` statement per
+    * line of the model, the one for `Y` covering all samples at once.
     */
-  def model(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
-    val alpha = Alpha ~ Normal(0f, 10f)
-    val beta = Beta ~ Normal.isotropic(
-      Tensor1(x.extent(Axis[Feature])).fill(0f),
-      10f
-    )
-    val sigma = Sigma ~ HalfCauchy(0f, 5f)
-    val mu = x.dot(Axis[Feature])(beta) +! alpha
-    val y = Y ~ Normal.isotropic(mu, sigma)
-    (alpha = alpha, beta = beta, sigma = sigma, y = y)
+  object regression extends Model:
+    object Alpha extends Site[Tensor0[Float32]] // intercept
+    object Beta extends Site[Tensor1[Feature, Float32]] // regression weights
+    object Sigma extends Site[Tensor0[Float32]] // noise scale (> 0)
+    object Y extends Site[Tensor1[Sample, Float32]] // outcomes
+
+    def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
+      val alpha = Alpha ~ Normal(0f, 10f)
+      val beta = Beta ~ Normal.isotropic(
+        Tensor1(x.extent(Axis[Feature])).fill(0f),
+        10f
+      )
+      val sigma = Sigma ~ HalfCauchy(0f, 5f)
+      val mu = x.dot(Axis[Feature])(beta) +! alpha
+      val y = Y ~ Normal.isotropic(mu, sigma)
+      (alpha = alpha, beta = beta, sigma = sigma, y = y)
 
   @main
   def runQuickstart(): Unit =
@@ -61,7 +62,7 @@ object Quickstart:
     // Drawing from the joint distribution: the y of each draw is a draw from
     // the prior predictive distribution p(y | x).
 
-    val priorPredictive = ForwardSampler.sample(priorKey, 5)(model(xData))
+    val priorPredictive = ForwardSampler.sample(priorKey, 5)(regression(xData))
 
     // one result per draw; stacked, each field has a Draw axis in front:
     // prior.y is a Tensor2[Draw, Sample, Float32]
@@ -75,8 +76,8 @@ object Quickstart:
 
     val withFixedSigma =
       ForwardSampler.sample(fixedKey, 5):
-        observe(Sigma := Tensor0(1f)):
-          model(xData)
+        observe(regression.Sigma := Tensor0(1f)):
+          regression(xData)
 
     println("Draws with sigma fixed to 1:")
     val fixed = withFixedSigma.stacked
@@ -93,8 +94,12 @@ object Quickstart:
     val yData =
       ForwardSampler
         .run(dataKey):
-          observe(Alpha := alphaTrue, Beta := betaTrue, Sigma := sigmaTrue):
-            model(xData)
+          observe(
+            regression.Alpha := alphaTrue,
+            regression.Beta := betaTrue,
+            regression.Sigma := sigmaTrue
+          ):
+            regression(xData)
         .y
 
     // Conditioning on the data: theta => log p(theta, y_obs | x), the log
@@ -104,12 +109,12 @@ object Quickstart:
       ModelScorer
         .run:
           observe(
-            Y := yData,
-            Alpha := Tensor0(alpha),
-            Beta := Tensor1(Axis[Feature]).fromArray(beta),
-            Sigma := Tensor0(sigma)
+            regression.Y := yData,
+            regression.Alpha := Tensor0(alpha),
+            regression.Beta := Tensor1(Axis[Feature]).fromArray(beta),
+            regression.Sigma := Tensor0(sigma)
           ):
-            model(xData)
+            regression(xData)
         .item
 
     println(
@@ -121,8 +126,8 @@ object Quickstart:
 
     // Latent finds the parameters of this function: the sites not observed.
     val latent = Latent.discover:
-      observe(Y := yData):
-        model(xData)
+      observe(regression.Y := yData):
+        regression(xData)
 
     println(s"Latent sites: ${latent.sites.map(_.name).mkString(", ")}")
 
@@ -176,8 +181,12 @@ object Quickstart:
 
     val replicated =
       ForwardSampler.sample(replicateKey, nutsChain): s =>
-        observe(Alpha := s.alpha, Beta := s.beta, Sigma := s.sigma):
-          model(xData)
+        observe(
+          regression.Alpha := s.alpha,
+          regression.Beta := s.beta,
+          regression.Sigma := s.sigma
+        ):
+          regression(xData)
 
     // posterior predictive check with T(y) = sd(y)
     val replicatedSd = replicated.stacked.y.std(Axis[Sample])

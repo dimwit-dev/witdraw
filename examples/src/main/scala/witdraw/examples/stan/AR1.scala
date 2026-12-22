@@ -11,11 +11,6 @@ object AR1:
 
   trait Time derives Label // the index n = 1..N
 
-  object Alpha extends Site[Tensor0[Float32]] // intercept
-  object Beta extends Site[Tensor0[Float32]] // autoregressive coefficient
-  object Sigma extends Site[Tensor0[Float32]] // innovation scale (> 0)
-  object Y extends Site[Tensor1[Time, Float32]] // the full observed series
-
   /** Values of the three parameters, e.g. the true values to simulate from. */
   type AR1Params = (
       alpha: Tensor0[Float32],
@@ -46,50 +41,57 @@ object AR1:
         }
       stack(values, Axis[Time]) // length 1 + (n - 1) = n
 
-  private def samplePriors(using ProbContext) =
-    val alpha = Alpha ~ Normal(Tensor0(0f), Tensor0(100f))
-    val beta = Beta ~ Normal(Tensor0(0f), Tensor0(100f))
-    val sigma = Sigma ~ HalfCauchy(Tensor0(0f), Tensor0(25f))
-    (alpha = alpha, beta = beta, sigma = sigma)
+  /** The AR(1) model: priors on alpha, beta and sigma, and the series y. */
+  object ar1 extends Model:
+    object Alpha extends Site[Tensor0[Float32]] // intercept
+    object Beta extends Site[Tensor0[Float32]] // autoregressive coefficient
+    object Sigma extends Site[Tensor0[Float32]] // innovation scale (> 0)
+    object Y extends Site[Tensor1[Time, Float32]] // the full observed series
 
-  def model(n: Int, y0: Tensor0[Float32] = Tensor0(0f))(using ProbContext) =
-    val ps = samplePriors
-    val y = Y ~ AR1Likelihood(ps.alpha, ps.beta, ps.sigma, n, y0)
-    (alpha = ps.alpha, beta = ps.beta, sigma = ps.sigma, y = y)
+    private def samplePriors(using ProbContext) =
+      val alpha = Alpha ~ Normal(Tensor0(0f), Tensor0(100f))
+      val beta = Beta ~ Normal(Tensor0(0f), Tensor0(100f))
+      val sigma = Sigma ~ HalfCauchy(Tensor0(0f), Tensor0(25f))
+      (alpha = alpha, beta = beta, sigma = sigma)
 
-  /** The model conditioned on an observed series — the idiomatic entry point
-    * for inference.
-    */
-  def observed(y: Tensor1[Time, Float32])(using ProbContext) =
-    observe(Y := y)(model(y.shape(Axis[Time])))
+    def apply(n: Int, y0: Tensor0[Float32] = Tensor0(0f))(using ProbContext) =
+      val ps = samplePriors
+      val y = Y ~ AR1Likelihood(ps.alpha, ps.beta, ps.sigma, n, y0)
+      (alpha = ps.alpha, beta = ps.beta, sigma = ps.sigma, y = y)
 
-  /** The latent sites of the model observed on `y`. `sigma` stays positive, as
-    * `Latent` reads off its HalfCauchy prior.
-    */
-  def latent(y: Tensor1[Time, Float32]) =
-    Latent.discover(observed(y))
+    /** The model conditioned on an observed series — the idiomatic entry point
+      * for inference.
+      */
+    def observed(y: Tensor1[Time, Float32])(using ProbContext) =
+      observe(Y := y)(apply(y.shape(Axis[Time])))
 
-  // -- Generative helpers -------------------------------------------------
+    /** The latent sites of the model observed on `y`. `sigma` stays positive, as
+      * `Latent` reads off its HalfCauchy prior.
+      */
+    def latent(y: Tensor1[Time, Float32]) =
+      Latent.discover(observed(y))
 
-  /** Roll the recursion forward for fixed parameters (e.g. posterior draws) —
-    * useful for forecasting from the tail of an observed series.
-    */
-  def simulate(params: AR1Params, n: Int, y0: Tensor0[Float32])(
-      key: Key
-  ): Tensor1[Time, Float32] =
-    AR1Likelihood(params.alpha, params.beta, params.sigma, n, y0).sample(key)
+    // -- Generative helpers -------------------------------------------------
 
-  def generate(n: Int, y0: Tensor0[Float32] = Tensor0(0f))(
-      key: Key
-  ): (params: AR1Params, path: Tensor1[Time, Float32]) =
-    val r = ForwardSampler.run(key)(model(n, y0))
-    (params = (alpha = r.alpha, beta = r.beta, sigma = r.sigma), path = r.y)
+    /** Roll the recursion forward for fixed parameters (e.g. posterior draws) —
+      * useful for forecasting from the tail of an observed series.
+      */
+    def simulate(params: AR1Params, n: Int, y0: Tensor0[Float32])(
+        key: Key
+    ): Tensor1[Time, Float32] =
+      AR1Likelihood(params.alpha, params.beta, params.sigma, n, y0).sample(key)
+
+    def generate(n: Int, y0: Tensor0[Float32] = Tensor0(0f))(
+        key: Key
+    ): (params: AR1Params, path: Tensor1[Time, Float32]) =
+      val r = ForwardSampler.run(key)(apply(n, y0))
+      (params = (alpha = r.alpha, beta = r.beta, sigma = r.sigma), path = r.y)
 
   // -- Runnable example --------------------------------------------------
 
   /** Plot a handful of simulated AR(1) paths:
     *
-    *   - four "free" draws from the process — no data, `Y` left free so
+    *   - four "free" draws from the process — no data, `ar1.Y` left free so
     *     [[ForwardSampler]] rolls the recursion forward from the process mean;
     *   - one path whose initial value `y[1]` is *observed* far from the mean
     *     (the Stan model likewise conditions on `y[1]`), which then relaxes
@@ -116,18 +118,18 @@ object AR1:
     val freePaths =
       Key(1L)
         .split(nFree)
-        .map(k => simulate(params, n, Tensor0(processMean))(k))
+        .map(k => ar1.simulate(params, n, Tensor0(processMean))(k))
 
     // One series where y[1] is observed to be 15 (well off the mean); the
     // path then relaxes back toward the process mean.
-    val observedPath = simulate(params, n, Tensor0(15f))(Key(99L))
+    val observedPath = ar1.simulate(params, n, Tensor0(15f))(Key(99L))
 
     // Show the inference entry point runs on that "observed" series.
-    val posterior = latent(observedPath)
+    val posterior = ar1.latent(observedPath)
     val atTruth = posterior.initWith(
-      Alpha := params.alpha,
-      Beta := params.beta,
-      Sigma := params.sigma
+      ar1.Alpha := params.alpha,
+      ar1.Beta := params.beta,
+      ar1.Sigma := params.sigma
     )
     println(
       f"log density of the observed series under the model: ${posterior.modelLogDensity(atTruth).item}%.1f"

@@ -127,7 +127,7 @@ object Benchmark:
         val x = Tensor2(Axis[Data], Axis[Predictor])
           .fromArray(data("x").arr.map(floats).toArray)
         val y = Tensor1(Axis[Data]).fromArray(floats(data("y")))
-        val l = latent(x, y)
+        val l = regression.latent(x, y)
         bench(l, t0)(
           l.init,
           Seq("alpha" -> ((r: l.Result) => r.alpha.item)) ++
@@ -139,7 +139,7 @@ object Benchmark:
         import Mixture.*
         val k = data("K").num.toInt
         val y = Tensor1(Axis[Data]).fromArray(floats(data("y")))
-        val l = latent(y, k)
+        val l = mixture.latent(y, k)
         bench(l, t0)(
           l.init,
           vector[l.Result]("theta", k)(_.theta.toArray) ++
@@ -150,7 +150,7 @@ object Benchmark:
       case "hmm" =>
         import HMM.*
         val y = Tensor1(Axis[Time]).fromArray(floats(data("y")))
-        val l = latent(y)
+        val l = hmm.latent(y)
         val gamma =
           for i <- 0 until 3; j <- 0 until 3
           yield s"gamma[${i + 1},${j + 1}]" ->

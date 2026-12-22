@@ -38,6 +38,9 @@ a `ProbContext`, runs and returns an `A`. The context has a single method,
 `sample(statement): Tensor[T, V]`, and every `Site ~ dist` becomes one call to
 it. The model never decides what a site's value is; the context does.
 
+A model with inputs, e.g. data `x`, is a function of its inputs that returns
+such a program: `regression(xData)` is the `ProbProg` for the data `xData`.
+
 Two kinds of contexts exist:
 
 | Kind | Role | Examples |
@@ -62,7 +65,7 @@ A site is a named random variable, declared as an object with the tensor type
 of its values: `object Beta extends Site[Tensor1[Feature, Float32]]`.
 `Site[Tensor[T, V]]` is the match type `SiteDef[T, V]`, so shape and dtype are
 part of the site's type. Sites are compared by identity; the name is for
-display and comes from the object and its enclosing components.
+display and comes from the object and its enclosing models.
 
 `Beta ~ dist` builds a `SampleStatement` and passes it to the context. The
 statement carries everything a handler or interpreter needs:
@@ -206,7 +209,7 @@ to sum.
 
 So an observation outside the `marginalize` block wins: in
 `observe(Z := z)(marginalize(Z)(model))`, `Z` is observed and not summed out,
-e.g. a component that sums out its own site, used with that site fixed. An
+e.g. a model that sums out its own site, used with that site fixed. An
 observation inside the block contradicts the mark, and `marginalize` rejects
 it.
 
@@ -263,24 +266,44 @@ one tensor per chain. Several chains are a `Seq[Chain]`; running each in a
 `Future` makes them run in parallel on the CPU. `Diagnostics` gives R-hat and
 ESS per site.
 
-## Components and site naming
+## Models and site naming
 
-A `Component` is a reusable part of a model that owns its sites, written as a
-Scala module: a trait declares the part, and each object extending it is one
-instance with its own sites. `object mean extends Linear` inside
-`object bloodPressure extends Outcome` gives the site
-`bloodPressure.mean.Intercept`.
+A model is an object that extends `Model`: it holds its random variables, its
+sites, and samples them in its `apply`, the joint distribution of its sites
+given its inputs:
 
-The mechanism is a given `Scope`. Every `SiteDef` and `Component` takes the
-enclosing scope as a `using` parameter; a component provides itself as the
-scope for its body, and `Scope.root` is the default outside all components.
-Since sites are compared by identity, two instances of the same component never
-share a site, and the path only matters for display and errors.
+```scala
+object regression extends Model:
+  object Alpha extends Site[Tensor0[Float32]]
+  object Y extends Site[Tensor1[Sample, Float32]]
 
-A component can return a typed record of its values (e.g. a
-`case class Values`) alongside its output. Such records are tensor trees, so
-they appear in the model's result and therefore in every prior and posterior
-sample.
+  def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) = ...
+
+observe(regression.Y := yData)(regression(xData))
+```
+
+`regression(xData)` is the program, a `ProbProg`. Outside the object, sites
+are written with the model's name, `regression.Y`: the variables belong to the
+model. Parts of a model's code, e.g. a prior and a likelihood, go in the same
+object, and other uses than the joint distribution get named methods. A model
+has a descriptive lowercase name, e.g. `regression` or `globeTossing`.
+
+A larger model is built from models, its parts. A part used more than once is
+a trait, and each object extending it is one instance with its own sites.
+`object mean extends Linear` inside `object bloodPressure extends Outcome`
+inside `object locationScale extends Model` gives the site
+`locationScale.bloodPressure.mean.Intercept`. Any model can become a part of a
+larger one unchanged.
+
+The mechanism is a given `Scope`. Every `SiteDef` and `Model` takes the
+enclosing scope as a `using` parameter; a model provides itself as the scope
+for its body, and `Scope.root` is the default outside all models. Since sites
+are compared by identity, two instances of the same model never share a site,
+and the path only matters for display and errors.
+
+A model can return a typed record of its values (e.g. a `case class Values`)
+alongside its output. Such records are tensor trees, so they appear in the
+result of the larger model and therefore in every prior and posterior sample.
 
 ## Design decisions and constraints
 
@@ -300,7 +323,7 @@ File map of `core/src/main/scala/witdraw`:
 | --- | --- |
 | `ProbContext.scala` | `ProbProg`, `ProbContext`, `SampleStatement` |
 | `Site.scala` | `Site`, `SiteDef`, `~`, `Observation`, `SiteValues`, `ModelResult` |
-| `Component.scala` | `Scope`, `Component` |
+| `Model.scala` | `Scope`, `Model` |
 | `Interpreters.scala` | `ForwardSampler`, `ModelScorer` |
 | `Observe.scala` | `observe`, the shared `intercept` |
 | `Marginalize.scala` | `marginalize` |

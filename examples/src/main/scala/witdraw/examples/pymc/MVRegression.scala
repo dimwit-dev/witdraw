@@ -45,57 +45,61 @@ object MVRegression:
   trait Predictor derives Label // D: one entry per predictor
   trait Sample derives Label // N: one row per child
 
-  object Sigma extends Site[Tensor0[Float32]] // error scale
-  object Tau extends Site[Tensor0[Float32]] // global shrinkage
-  object Lambda extends Site[Tensor1[Predictor, Float32]] // local shrinkage
-  object C2 extends Site[Tensor0[Float32]] // slab width, squared
-  object Z extends Site[Tensor1[Predictor, Float32]] // unscaled coefficients
-  object Beta0 extends Site[Tensor0[Float32]] // intercept
-  object Scores extends Site[Tensor1[Sample, Float32]] // observed scores
-
-  /** The shrunken coefficients, `pm.Deterministic("beta", ...)` in PyMC:
-    * `z * tau * lam * sqrt(c2 / (c2 + tau^2 * lam^2))`.
+  /** Linear regression of test scores, with a regularized horseshoe prior on
+    * the coefficients.
     */
-  def shrunkCoefficients(
-      z: Tensor1[Predictor, Float32],
-      tau: Tensor0[Float32],
-      lambda: Tensor1[Predictor, Float32]
-  )(c2: Tensor0[Float32]): Tensor1[Predictor, Float32] =
-    val tauLambda = lambda *! tau
-    val shrinkage = (((tauLambda * tauLambda) +! c2).pow(-1f) *! c2).sqrt
-    z * tauLambda * shrinkage
+  object horseshoe extends Model:
+    object Sigma extends Site[Tensor0[Float32]] // error scale
+    object Tau extends Site[Tensor0[Float32]] // global shrinkage
+    object Lambda extends Site[Tensor1[Predictor, Float32]] // local shrinkage
+    object C2 extends Site[Tensor0[Float32]] // slab width, squared
+    object Z extends Site[Tensor1[Predictor, Float32]] // unscaled coefficients
+    object Beta0 extends Site[Tensor0[Float32]] // intercept
+    object Scores extends Site[Tensor1[Sample, Float32]] // observed scores
 
-  def model(x: Tensor2[Sample, Predictor, Float32])(using ProbContext) =
-    val n = x.shape(Axis[Sample]) // N: number of observations
-    val d = x.shape(Axis[Predictor]) // D: number of predictors
-    val d0 = d / 2 // D0: expected number of relevant predictors
-    val zeros = Tensor1(x.extent(Axis[Predictor])).fill(0f)
-    val ones = Tensor1(x.extent(Axis[Predictor])).fill(1f)
+    /** The shrunken coefficients, `pm.Deterministic("beta", ...)` in PyMC:
+      * `z * tau * lam * sqrt(c2 / (c2 + tau^2 * lam^2))`.
+      */
+    def shrunkCoefficients(
+        z: Tensor1[Predictor, Float32],
+        tau: Tensor0[Float32],
+        lambda: Tensor1[Predictor, Float32]
+    )(c2: Tensor0[Float32]): Tensor1[Predictor, Float32] =
+      val tauLambda = lambda *! tau
+      val shrinkage = (((tauLambda * tauLambda) +! c2).pow(-1f) *! c2).sqrt
+      z * tauLambda * shrinkage
 
-    val sigma = Sigma ~ HalfNormal(0f, 25f)
+    def apply(x: Tensor2[Sample, Predictor, Float32])(using ProbContext) =
+      val n = x.shape(Axis[Sample]) // N: number of observations
+      val d = x.shape(Axis[Predictor]) // D: number of predictors
+      val d0 = d / 2 // D0: expected number of relevant predictors
+      val zeros = Tensor1(x.extent(Axis[Predictor])).fill(0f)
+      val ones = Tensor1(x.extent(Axis[Predictor])).fill(1f)
 
-    // Global shrinkage, scaled by the expected fraction of relevant predictors
-    val tauScale = sigma * Tensor0(d0.toFloat / (d - d0) / math.sqrt(n).toFloat)
-    val tau = Tau ~ Half(StudentT(2f, 0f, tauScale))
-    // Local shrinkage, one per predictor
-    val lambda = Lambda ~ Half(StudentT.sharedDf(Tensor0(5f), zeros, ones))
-    val c2 = C2 ~ Inverse(Gamma(Tensor0(1f), Tensor0(1f)))
-    val z = Z ~ Normal(zeros, ones)
-    val beta = shrunkCoefficients(z, tau, lambda)(c2)
+      val sigma = Sigma ~ HalfNormal(0f, 25f)
 
-    // No shrinkage on the intercept
-    val beta0 = Beta0 ~ Normal(100f, 25f)
+      // Global shrinkage, scaled by the expected fraction of relevant predictors
+      val tauScale = sigma * Tensor0(d0.toFloat / (d - d0) / math.sqrt(n).toFloat)
+      val tau = Tau ~ Half(StudentT(2f, 0f, tauScale))
+      // Local shrinkage, one per predictor
+      val lambda = Lambda ~ Half(StudentT.sharedDf(Tensor0(5f), zeros, ones))
+      val c2 = C2 ~ Inverse(Gamma(Tensor0(1f), Tensor0(1f)))
+      val z = Z ~ Normal(zeros, ones)
+      val beta = shrunkCoefficients(z, tau, lambda)(c2)
 
-    val mu = x.dot(Axis[Predictor])(beta) +! beta0
-    val scores = Scores ~ Normal.isotropic(mu, sigma)
-    (
-      beta = beta,
-      beta0 = beta0,
-      sigma = sigma,
-      tau = tau,
-      c2 = c2,
-      scores = scores
-    )
+      // No shrinkage on the intercept
+      val beta0 = Beta0 ~ Normal(100f, 25f)
+
+      val mu = x.dot(Axis[Predictor])(beta) +! beta0
+      val scores = Scores ~ Normal.isotropic(mu, sigma)
+      (
+        beta = beta,
+        beta0 = beta0,
+        sigma = sigma,
+        tau = tau,
+        c2 = c2,
+        scores = scores
+      )
 
   /** The children with all predictors known: their predictors, standardized to
     * mean 0 and standard deviation 1 as in the PyMC example, and scores.
@@ -149,7 +153,7 @@ object MVRegression:
     // log scale.
     val posterior =
       Latent.discover:
-        observe(Scores := y)(model(x))
+        observe(horseshoe.Scores := y)(horseshoe(x))
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numChains = 4

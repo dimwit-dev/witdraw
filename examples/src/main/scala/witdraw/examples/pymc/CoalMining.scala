@@ -35,25 +35,27 @@ object CoalMining:
 
   trait Year derives Label // one entry per year with an observed count
 
-  object SwitchPoint extends Site[Tensor0[Int32]]
-  object EarlyRate extends Site[Tensor0[Float32]]
-  object LateRate extends Site[Tensor0[Float32]]
-  object Disasters extends Site[Tensor1[Year, Int32]]
+  /** The switchpoint model: a disaster rate that drops at an unknown year. */
+  object coalMining extends Model:
+    object SwitchPoint extends Site[Tensor0[Int32]]
+    object EarlyRate extends Site[Tensor0[Float32]]
+    object LateRate extends Site[Tensor0[Float32]]
+    object Disasters extends Site[Tensor1[Year, Int32]]
 
-  def model(years: Tensor1[Year, Int32])(using ProbContext) =
-    // the upper bound is exclusive: the switchpoint is one of 1851 to 1961
-    val switchpoint = SwitchPoint ~ DiscreteUniform(1851, 1962)
-    val earlyRate = EarlyRate ~ Exponential(1f)
-    val lateRate = LateRate ~ Exponential(1f)
-    val rate = where_!(switchpoint >=! years, earlyRate, lateRate)
-    val disasters = Disasters ~ Poisson(rate)
-    (
-      switchpoint = switchpoint,
-      earlyRate = earlyRate,
-      lateRate = lateRate,
-      rate = rate,
-      disasters = disasters
-    )
+    def apply(years: Tensor1[Year, Int32])(using ProbContext) =
+      // the upper bound is exclusive: the switchpoint is one of 1851 to 1961
+      val switchpoint = SwitchPoint ~ DiscreteUniform(1851, 1962)
+      val earlyRate = EarlyRate ~ Exponential(1f)
+      val lateRate = LateRate ~ Exponential(1f)
+      val rate = where_!(switchpoint >=! years, earlyRate, lateRate)
+      val disasters = Disasters ~ Poisson(rate)
+      (
+        switchpoint = switchpoint,
+        earlyRate = earlyRate,
+        lateRate = lateRate,
+        rate = rate,
+        disasters = disasters
+      )
 
   @main
   def runCoalMining(): Unit =
@@ -102,8 +104,8 @@ object CoalMining:
     // Step 1: NUTS on p(rates | data), with the switchpoint summed out
     val posterior =
       Latent.discover:
-        marginalize(SwitchPoint):
-          observe(Disasters := counts)(model(observedYears))
+        marginalize(coalMining.SwitchPoint):
+          observe(coalMining.Disasters := counts)(coalMining(observedYears))
     println(
       s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}, " +
         s"summed out: ${posterior.marginalizedSites.map(_.name).mkString(", ")}"
@@ -150,8 +152,8 @@ object CoalMining:
     // Instead of the recovered draws, the exact posterior of the switchpoint
     // given the rates, averaged over the draws: the same posterior, with less
     // noise
-    val switchpointPosterior = posterior.posteriorOf(SwitchPoint, chains)
-    val switchpoints = posterior.valuesOf(SwitchPoint)
+    val switchpointPosterior = posterior.posteriorOf(coalMining.SwitchPoint, chains)
+    val switchpoints = posterior.valuesOf(coalMining.SwitchPoint)
     println("most likely switchpoints (last year of the early rate):")
     for (year, p) <- switchpoints.toArray
         .zip(switchpointPosterior.toArray)

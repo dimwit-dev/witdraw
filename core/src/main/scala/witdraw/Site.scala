@@ -15,8 +15,8 @@ import dimwit.tensor.{Labels, Tensor}
   *
   * Sites are compared by identity: two different objects are two different
   * sites, even if they have the same name. The name is only used for display,
-  * e.g. in error messages. A site declared inside a [[Component]] is named by
-  * the component's path, e.g. `tv.Effect`.
+  * e.g. in error messages. A site declared inside a [[Model]] is named by the
+  * model's path, e.g. `regression.Alpha`.
   */
 type Site[Ten <: Tensor[?, ?]] = Ten match
   case Tensor[t, v] => SiteDef[t, v]

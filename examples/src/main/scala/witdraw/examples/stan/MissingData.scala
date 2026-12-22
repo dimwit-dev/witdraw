@@ -58,62 +58,66 @@ object MissingData:
   trait Data derives Label    // N = N_obs + N_mis, rows ordered observed-then-missing
   trait Missing derives Label // the N_mis rows whose predictor is missing
 
-  object Alpha extends Site[Tensor0[Float32]]  // intercept
-  object Beta extends Site[Tensor0[Float32]]   // slope
-  object Sigma extends Site[Tensor0[Float32]]  // residual scale (> 0)
-  object MuX extends Site[Tensor0[Float32]]    // predictor population mean
-  object SigmaX extends Site[Tensor0[Float32]] // predictor population sd (> 0)
-
-  object XObs extends Site[Tensor1[Data, Float32]]    // observed predictor entries (conditioned)
-  object XMis extends Site[Tensor1[Missing, Float32]] // imputed predictor entries (latent)
-  object Y extends Site[Tensor1[Data, Float32]]       // outcome, full length N
-
-  /** @param nObs number of rows with the predictor observed
-    * @param nMissing number of rows with the predictor missing
+  /** Linear regression of y on x, with the missing entries of x imputed from
+    * a normal population model.
     */
-  def model(nObs: Int, nMissing: Int)(using ProbContext) =
-    val alpha = Alpha ~ Normal(Tensor0(0f), Tensor0(10f))
-    val beta = Beta ~ Normal(Tensor0(0f), Tensor0(10f))
-    val sigma = Sigma ~ HalfCauchy(Tensor0(0f), Tensor0(5f))
+  object regression extends Model:
+    object Alpha extends Site[Tensor0[Float32]]  // intercept
+    object Beta extends Site[Tensor0[Float32]]   // slope
+    object Sigma extends Site[Tensor0[Float32]]  // residual scale (> 0)
+    object MuX extends Site[Tensor0[Float32]]    // predictor population mean
+    object SigmaX extends Site[Tensor0[Float32]] // predictor population sd (> 0)
 
-    // -- imputation model for the predictor -------------------------------
-    val muX = MuX ~ Normal(Tensor0(0f), Tensor0(10f))
-    val sigmaX = SigmaX ~ HalfCauchy(Tensor0(0f), Tensor0(5f))
+    object XObs extends Site[Tensor1[Data, Float32]]    // observed predictor entries (conditioned)
+    object XMis extends Site[Tensor1[Missing, Float32]] // imputed predictor entries (latent)
+    object Y extends Site[Tensor1[Data, Float32]]       // outcome, full length N
 
-    val obsMean = Tensor1(Axis[Data] -> nObs).fill(0f) +! muX
-    val misMean = Tensor1(Axis[Missing] -> nMissing).fill(0f) +! muX
+    /** @param nObs number of rows with the predictor observed
+      * @param nMissing number of rows with the predictor missing
+      */
+    def apply(nObs: Int, nMissing: Int)(using ProbContext) =
+      val alpha = Alpha ~ Normal(Tensor0(0f), Tensor0(10f))
+      val beta = Beta ~ Normal(Tensor0(0f), Tensor0(10f))
+      val sigma = Sigma ~ HalfCauchy(Tensor0(0f), Tensor0(5f))
 
-    val xObs = XObs ~ Normal.isotropic(obsMean, sigmaX)
-    val xMis = XMis ~ Normal.isotropic(misMean, sigmaX)
+      // -- imputation model for the predictor -------------------------------
+      val muX = MuX ~ Normal(Tensor0(0f), Tensor0(10f))
+      val sigmaX = SigmaX ~ HalfCauchy(Tensor0(0f), Tensor0(5f))
 
-    // completed predictor column: observed rows first, then imputed rows
-    val x: Tensor1[Data, Float32] =
-      concatenate(xObs, xMis.relabelTo(Axis[Data]), Axis[Data])
+      val obsMean = Tensor1(Axis[Data] -> nObs).fill(0f) +! muX
+      val misMean = Tensor1(Axis[Missing] -> nMissing).fill(0f) +! muX
 
-    // -- regression ------------------------------------------------------
-    val mu = alpha +! (beta *! x)
-    val y = Y ~ Normal.isotropic(mu, sigma)
+      val xObs = XObs ~ Normal.isotropic(obsMean, sigmaX)
+      val xMis = XMis ~ Normal.isotropic(misMean, sigmaX)
 
-    (
-      alpha = alpha,
-      beta = beta,
-      sigma = sigma,
-      muX = muX,
-      sigmaX = sigmaX,
-      xMis = xMis,
-      y = y
-    )
+      // completed predictor column: observed rows first, then imputed rows
+      val x: Tensor1[Data, Float32] =
+        concatenate(xObs, xMis.relabelTo(Axis[Data]), Axis[Data])
 
-  /** The model conditioned on the observed predictor entries and the full
-    * outcome vector — the entry point for inference.
-    */
-  def observed(
-      xObs: Tensor1[Data, Float32],
-      y: Tensor1[Data, Float32],
-      nMissing: Int
-  )(using ProbContext) =
-    observe(XObs := xObs, Y := y):
-      model(xObs.shape(Axis[Data]), nMissing)
+      // -- regression ------------------------------------------------------
+      val mu = alpha +! (beta *! x)
+      val y = Y ~ Normal.isotropic(mu, sigma)
+
+      (
+        alpha = alpha,
+        beta = beta,
+        sigma = sigma,
+        muX = muX,
+        sigmaX = sigmaX,
+        xMis = xMis,
+        y = y
+      )
+
+    /** The model conditioned on the observed predictor entries and the full
+      * outcome vector — the entry point for inference.
+      */
+    def observed(
+        xObs: Tensor1[Data, Float32],
+        y: Tensor1[Data, Float32],
+        nMissing: Int
+    )(using ProbContext) =
+      observe(XObs := xObs, Y := y):
+        apply(xObs.shape(Axis[Data]), nMissing)
 
   // -- runnable example -------------------------------------------------
 
@@ -148,7 +152,7 @@ object MissingData:
     // The latent sites (alpha, beta, sigma, muX, sigmaX and the imputed
     // xMis) are found by tracing one run of the observed model. The two
     // scales have HalfCauchy priors, so Latent samples them on the log scale.
-    val latent = Latent.discover(observed(xObs, yAll, nMissing))
+    val latent = Latent.discover(regression.observed(xObs, yAll, nMissing))
     println(s"latent sites: ${latent.sites.map(_.name).mkString(", ")}")
 
     // NUTS starts from the MAP; the warmup tunes the step size and the mass
