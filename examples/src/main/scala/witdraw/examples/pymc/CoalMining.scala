@@ -59,6 +59,7 @@ object CoalMining:
 
   @main
   def runCoalMining(): Unit =
+    import coalMining.{Disasters, SwitchPoint}
     dimwit.initialize()
 
     // format: off
@@ -104,8 +105,8 @@ object CoalMining:
     // Step 1: NUTS on p(rates | data), with the switchpoint summed out
     val posterior =
       Latent.discover:
-        marginalize(coalMining.SwitchPoint):
-          observe(coalMining.Disasters := counts)(coalMining(observedYears))
+        marginalize(SwitchPoint):
+          observe(Disasters := counts)(coalMining(observedYears))
     println(
       s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}, " +
         s"summed out: ${posterior.marginalizedSites.map(_.name).mkString(", ")}"
@@ -152,8 +153,8 @@ object CoalMining:
     // Instead of the recovered draws, the exact posterior of the switchpoint
     // given the rates, averaged over the draws: the same posterior, with less
     // noise
-    val switchpointPosterior = posterior.posteriorOf(coalMining.SwitchPoint, chains)
-    val switchpoints = posterior.valuesOf(coalMining.SwitchPoint)
+    val switchpointPosterior = posterior.posteriorOf(SwitchPoint, chains)
+    val switchpoints = posterior.valuesOf(SwitchPoint)
     println("most likely switchpoints (last year of the early rate):")
     for (year, p) <- switchpoints.toArray
         .zip(switchpointPosterior.toArray)

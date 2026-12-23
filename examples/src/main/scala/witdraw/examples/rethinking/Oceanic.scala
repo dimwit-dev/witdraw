@@ -69,6 +69,7 @@ object OceanicExample:
 
   @main
   def runOceanicExample(): Unit =
+    import tools.NumTools
     dimwit.initialize()
 
     // Pairwise distances between the 10 societies; the first, unnamed column holds the island names
@@ -122,7 +123,7 @@ object OceanicExample:
     // eta2 and rho2 are the scale and decay rate of the covariance kernel,
     // so both have HalfCauchy priors, and Latent samples them on the log scale.
     val posterior = Latent.discover:
-      observe(tools.NumTools := numTools)(tools(population, distances))
+      observe(NumTools := numTools)(tools(population, distances))
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numWarmup = 200

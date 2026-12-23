@@ -43,8 +43,70 @@ object IndependentMultivariateDist:
 
 object AdmissionEx:
 
+  trait Case derives Label // one application
+  trait Dept derives Label // a department
+  trait AB derives Label // the intercept (0) and the slope for male (1)
+
+  /** McElreath's varying intercepts and slopes model of the admissions:
+    * logit p = alphaDept + betaDept * male, where the pairs
+    * (alphaDept, betaDept) are bivariate normal around (alpha, beta).
+    */
+  object admissions extends Model:
+    object Alpha extends Site[Tensor0[Float32]] // the mean of the intercepts
+    object Beta extends Site[Tensor0[Float32]] // the mean of the slopes
+    object Sigma
+        extends Site[
+          Tensor1[AB, Float32]
+        ] // the spread of the intercepts and of the slopes
+    object R
+        extends Site[
+          Tensor2[AB, Prime[AB], Float32]
+        ] // the correlation of intercept and slope
+    object DeptAB
+        extends Site[
+          Tensor2[Dept, AB, Float32]
+        ] // intercept and slope per department, from a bivariate normal
+    object Admission extends Site[Tensor1[Case, Bool]]
+
+    /** The admissions of the applications: `male` is 1 for a male applicant,
+      * 0 otherwise, and `deptIndex` the department of each, out of `nDepts`.
+      */
+    def apply(
+        male: Tensor1[Case, Float32],
+        deptIndex: Seq[Int],
+        nDepts: Int
+    )(using ProbContext) =
+      val alpha = Alpha ~ Normal(0f, 10f)
+      val beta = Beta ~ Normal(0f, 1f)
+      val sigma = Sigma ~ HalfCauchy(
+        Tensor1(Axis[AB] -> 2).fill(0f),
+        Tensor1(Axis[AB] -> 2).fill(2f)
+      )
+      val r = R ~ LKJ(Tensor0(2f), Shape(Axis[AB] -> 2, Axis[Prime[AB]] -> 2))
+
+      val muAB = stack(Seq(alpha, beta), Axis[AB])
+      val covAB = sigma.outerProduct(sigma) * r
+      val perDept = new IndependentMultivariateDist[Dept, AB](
+        Axis[Dept] -> nDepts,
+        MVNormal(muAB, covAB)
+      )
+      val abPerDept = DeptAB ~ perDept
+
+      val alphaDeptValues = abPerDept.select(Axis[AB].at(0))
+      val betaDeptValues = abPerDept.select(Axis[AB].at(1))
+
+      val alphaPerCase: Tensor1[Case, Float32] =
+        alphaDeptValues.relabelTo(Axis[Case]).select(Axis[Case].at(deptIndex))
+      val betaPerCase: Tensor1[Case, Float32] =
+        betaDeptValues.relabelTo(Axis[Case]).select(Axis[Case].at(deptIndex))
+      val admissionProb =
+        Prob(Tensor.sigmoid(alphaPerCase + betaPerCase * male))
+      val admission = Admission ~ Bernoulli(admissionProb)
+      (alpha = alpha, beta = beta, sigma = sigma, r = r, deptAB = abPerDept)
+
   @main
   def admission(): Unit =
+    import admissions.Admission
     dimwit.initialize()
 
     type UcbAdmit = (
@@ -90,63 +152,8 @@ object AdmissionEx:
     val nDepts = depts.size
     println(s"${rows.size} applications in ${nDepts} departments")
 
-    trait Case derives Label // one application
-    trait Dept derives Label // a department
-    trait AB derives Label // the intercept (0) and the slope for male (1)
-
-    /** McElreath's varying intercepts and slopes model of the admissions:
-      * logit p = alphaDept + betaDept * male, where the pairs
-      * (alphaDept, betaDept) are bivariate normal around (alpha, beta).
-      */
-    object admissions extends Model:
-      object Alpha extends Site[Tensor0[Float32]] // the mean of the intercepts
-      object Beta extends Site[Tensor0[Float32]] // the mean of the slopes
-      object Sigma
-          extends Site[
-            Tensor1[AB, Float32]
-          ] // the spread of the intercepts and of the slopes
-      object R
-          extends Site[
-            Tensor2[AB, Prime[AB], Float32]
-          ] // the correlation of intercept and slope
-      object DeptAB
-          extends Site[
-            Tensor2[Dept, AB, Float32]
-          ] // intercept and slope per department, from a bivariate normal
-      object Admission extends Site[Tensor1[Case, Bool]]
-
-      val male = Tensor1(Axis[Case]).fromArray(isMale.map(_.toFloat).toArray)
-
-      def apply()(using ProbContext) =
-        val alpha = Alpha ~ Normal(0f, 10f)
-        val beta = Beta ~ Normal(0f, 1f)
-        val sigma = Sigma ~ HalfCauchy(
-          Tensor1(Axis[AB] -> 2).fill(0f),
-          Tensor1(Axis[AB] -> 2).fill(2f)
-        )
-        val r = R ~ LKJ(Tensor0(2f), Shape(Axis[AB] -> 2, Axis[Prime[AB]] -> 2))
-
-        val muAB = stack(Seq(alpha, beta), Axis[AB])
-        val covAB = sigma.outerProduct(sigma) * r
-        val perDept = new IndependentMultivariateDist[Dept, AB](
-          Axis[Dept] -> nDepts,
-          MVNormal(muAB, covAB)
-        )
-        val abPerDept = DeptAB ~ perDept
-
-        val alphaDeptValues = abPerDept.select(Axis[AB].at(0))
-        val betaDeptValues = abPerDept.select(Axis[AB].at(1))
-
-        val alphaPerCase: Tensor1[Case, Float32] =
-          alphaDeptValues.relabelTo(Axis[Case]).select(Axis[Case].at(deptIndex))
-        val betaPerCase: Tensor1[Case, Float32] =
-          betaDeptValues.relabelTo(Axis[Case]).select(Axis[Case].at(deptIndex))
-        val admissionProb =
-          Prob(Tensor.sigmoid(alphaPerCase + betaPerCase * male))
-        val admission = Admission ~ Bernoulli(admissionProb)
-        (alpha = alpha, beta = beta, sigma = sigma, r = r, deptAB = abPerDept)
-
     val admission = Tensor1(Axis[Case]).fromArray(admitted.map(_ == 1).toArray)
+    val male = Tensor1(Axis[Case]).fromArray(isMale.map(_.toFloat).toArray)
 
     // The latent sites are Alpha, Beta, Sigma, R and DeptAB; the intercepts
     // and slopes per department are the columns of DeptAB. Latent reads the
@@ -154,7 +161,7 @@ object AdmissionEx:
     // the log scale, and R (LKJ) through the correlation bijector, so it stays
     // a correlation matrix.
     val posterior = Latent.discover:
-      observe(admissions.Admission := admission)(admissions())
+      observe(Admission := admission)(admissions(male, deptIndex, nDepts))
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numWarmup = 1000

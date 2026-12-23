@@ -189,6 +189,7 @@ object Mixture:
 
   @main
   def mixtureExample(): Unit =
+    import mixture.{Mu, Sigma, Theta}
     dimwit.initialize()
 
     // A well-separated two-component mixture (mu ordered, as Stan requires).
@@ -204,9 +205,9 @@ object Mixture:
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val atTruth = posterior.initWith(
-      mixture.Theta := params.theta,
-      mixture.Mu := params.mu,
-      mixture.Sigma := params.sigma
+      Theta := params.theta,
+      Mu := params.mu,
+      Sigma := params.sigma
     )
     println(
       f"joint log-density (marginal + priors) at the true parameters = ${posterior.modelLogDensity(atTruth).item}%.3f"

@@ -42,6 +42,7 @@ object Quickstart:
 
   @main
   def runQuickstart(): Unit =
+    import regression.{Alpha, Beta, Sigma, Y}
     dimwit.initialize()
 
     // Features: the model's inputs, drawn at random.
@@ -76,7 +77,7 @@ object Quickstart:
 
     val withFixedSigma =
       ForwardSampler.sample(fixedKey, 5):
-        observe(regression.Sigma := Tensor0(1f)):
+        observe(Sigma := Tensor0(1f)):
           regression(xData)
 
     println("Draws with sigma fixed to 1:")
@@ -95,9 +96,9 @@ object Quickstart:
       ForwardSampler
         .run(dataKey):
           observe(
-            regression.Alpha := alphaTrue,
-            regression.Beta := betaTrue,
-            regression.Sigma := sigmaTrue
+            Alpha := alphaTrue,
+            Beta := betaTrue,
+            Sigma := sigmaTrue
           ):
             regression(xData)
         .y
@@ -109,10 +110,10 @@ object Quickstart:
       ModelScorer
         .run:
           observe(
-            regression.Y := yData,
-            regression.Alpha := Tensor0(alpha),
-            regression.Beta := Tensor1(Axis[Feature]).fromArray(beta),
-            regression.Sigma := Tensor0(sigma)
+            Y := yData,
+            Alpha := Tensor0(alpha),
+            Beta := Tensor1(Axis[Feature]).fromArray(beta),
+            Sigma := Tensor0(sigma)
           ):
             regression(xData)
         .item
@@ -126,7 +127,7 @@ object Quickstart:
 
     // Latent finds the parameters of this function: the sites not observed.
     val latent = Latent.discover:
-      observe(regression.Y := yData):
+      observe(Y := yData):
         regression(xData)
 
     println(s"Latent sites: ${latent.sites.map(_.name).mkString(", ")}")
@@ -182,9 +183,9 @@ object Quickstart:
     val replicated =
       ForwardSampler.sample(replicateKey, nutsChain): s =>
         observe(
-          regression.Alpha := s.alpha,
-          regression.Beta := s.beta,
-          regression.Sigma := s.sigma
+          Alpha := s.alpha,
+          Beta := s.beta,
+          Sigma := s.sigma
         ):
           regression(xData)
 

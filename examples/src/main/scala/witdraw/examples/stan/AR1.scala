@@ -101,6 +101,7 @@ object AR1:
     */
   @main
   def ar1Simulations(): Unit =
+    import ar1.{Alpha, Beta, Sigma}
     dimwit.initialize()
 
     val n = 160
@@ -127,9 +128,9 @@ object AR1:
     // Show the inference entry point runs on that "observed" series.
     val posterior = ar1.latent(observedPath)
     val atTruth = posterior.initWith(
-      ar1.Alpha := params.alpha,
-      ar1.Beta := params.beta,
-      ar1.Sigma := params.sigma
+      Alpha := params.alpha,
+      Beta := params.beta,
+      Sigma := params.sigma
     )
     println(
       f"log density of the observed series under the model: ${posterior.modelLogDensity(atTruth).item}%.1f"

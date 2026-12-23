@@ -142,6 +142,7 @@ object MVRegression:
 
   @main
   def runMVRegression(): Unit =
+    import horseshoe.Scores
     dimwit.initialize()
 
     val (x, y) = loadData()
@@ -153,7 +154,7 @@ object MVRegression:
     // log scale.
     val posterior =
       Latent.discover:
-        observe(horseshoe.Scores := y)(horseshoe(x))
+        observe(Scores := y)(horseshoe(x))
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numChains = 4

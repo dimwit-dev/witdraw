@@ -228,6 +228,7 @@ object HMM:
 
   @main
   def hmmExample(): Unit =
+    import hmm.{Gamma, Mu, Rho, Sigma}
     dimwit.initialize()
 
     // Well-separated components with sticky transitions, so the latent
@@ -249,10 +250,10 @@ object HMM:
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val atTruth = posterior.initWith(
-      hmm.Mu := params.mu,
-      hmm.Sigma := params.sigma,
-      hmm.Rho := params.rho,
-      hmm.Gamma := params.gamma
+      Mu := params.mu,
+      Sigma := params.sigma,
+      Rho := params.rho,
+      Gamma := params.gamma
     )
     println(
       f"joint log-density (hmm_marginal + priors) at the true parameters = ${posterior.modelLogDensity(atTruth).item}%.3f"

@@ -150,6 +150,7 @@ object Geom:
 
   @main
   def runGeom(): Unit =
+    import shapeModel.{Alpha, Lm1, Lm2}
     dimwit.initialize()
 
     val Seq(priorKey, dataKey, nutsKey) = Key(32).split(3)
@@ -168,20 +169,20 @@ object Geom:
     )
     val data =
       ForwardSampler.run(dataKey):
-        observe(shapeModel.Alpha := alphaTrue):
+        observe(Alpha := alphaTrue):
           shapeModel()
     println(s"landmarks: ${data.lm1}, ${data.lm2}")
     val logJointTrue = ModelScorer.run:
       observe(
-        shapeModel.Alpha := alphaTrue,
-        shapeModel.Lm1 := data.lm1,
-        shapeModel.Lm2 := data.lm2
+        Alpha := alphaTrue,
+        Lm1 := data.lm1,
+        Lm2 := data.lm2
       ):
         shapeModel()
     println(f"log p(alpha_true, landmarks) = ${logJointTrue.item}%.6f")
 
     val latent = Latent.discover:
-      observe(shapeModel.Lm1 := data.lm1, shapeModel.Lm2 := data.lm2):
+      observe(Lm1 := data.lm1, Lm2 := data.lm2):
         shapeModel()
     println(s"Latent sites: ${latent.sites.map(_.name).mkString(", ")}")
 
