@@ -651,10 +651,10 @@ $$
 
 The mean and the log-scale are two linear predictors, each with an intercept
 and weights of its own. We write the linear predictor once, as a trait that
-extends `Model`, and use it twice:
+extends `Part`, and use it twice:
 
 ```scala mdoc:silent
-trait Linear extends Model:
+trait Linear extends Part:
   object Intercept extends Site[Tensor0[Float32]]
   object Weights extends Site[Tensor1[Feature, Float32]]
 
@@ -667,8 +667,8 @@ trait Linear extends Model:
     x.dot(Axis[Feature])(weights) +! intercept
 
 object heteroscedastic extends Model:
-  object mean extends Linear
-  object logScale extends Linear
+  object mean extends Linear, Model
+  object logScale extends Linear, Model
   object Y extends Site[Tensor1[Sample, Float32]]
 
   def apply(x: Tensor2[Sample, Feature, Float32])(using ProbContext) =
@@ -678,7 +678,8 @@ object heteroscedastic extends Model:
 ```
 
 Each object that extends `Linear` is one instance of it, with its own sites,
-named by its path in the model. The combined model is used like any other;
+named by its path in the model. It also extends `Model`, as every object that
+is a model does; leaving it out is a compile error. The combined model is used like any other;
 here are the sites it has to infer:
 
 ```scala mdoc
@@ -725,4 +726,4 @@ each has a direct counterpart in the code:
 | Posterior means, standard deviations, credible intervals | `summary(chains)(…)` |
 | Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain)(s => observe(regression.Alpha := s.alpha, …)(regression(xData)))` |
 | Prior times likelihood, $p(\theta)\, p(y \mid \theta, x)$ | `factoredRegression(xData, vaguePrior(nFeatures))`, which runs the prior, then `likelihood` |
-| A part with variables of its own, e.g. a linear predictor | a model: `object mean extends Linear` inside `heteroscedastic` |
+| A part with variables of its own, e.g. a linear predictor | a model: `object mean extends Linear, Model` inside `heteroscedastic` |

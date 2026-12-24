@@ -11,7 +11,7 @@ class ModelSuite extends munit.FunSuite:
   trait Time derives Label
 
   /** One media channel: a positive effect per unit of spend. */
-  trait Channel extends Model:
+  trait Channel extends Part:
     object Effect extends Site[Tensor0[Float32]]
 
     /** The contribution of the spend, and the channel's values. */
@@ -19,18 +19,17 @@ class ModelSuite extends munit.FunSuite:
       val effect = Effect ~ HalfNormal(0f, 1f)
       (output = spend *! effect, values = Channel.Values(effect))
 
-    def observations(x: Channel.Values) = Seq(Effect := x.effect)
-
   object Channel:
     case class Values(effect: Tensor0[Float32])
 
-  trait Media extends Model:
-    object tv extends Channel
-    object radio extends Channel
-    object Noise extends Site[Tensor0[Float32]]
+    // a record holds the values of one instance outside all plates, so it
+    // gives observations only for such an instance, as the type of `c` says
+    def observations(c: Channel { type Prefix = EmptyTuple }, x: Values) = Seq(c.Effect := x.effect)
 
-    def observations(x: Media.Values) =
-      tv.observations(x.tv) ++ radio.observations(x.radio) :+ (Noise := x.noise)
+  trait Media extends Part:
+    object tv extends Channel, Model
+    object radio extends Channel, Model
+    object Noise extends Site[Tensor0[Float32]]
 
   object Media:
     case class Values(
@@ -39,10 +38,13 @@ class ModelSuite extends munit.FunSuite:
         noise: Tensor0[Float32]
     )
 
+    def observations(m: Media { type Prefix = EmptyTuple }, x: Values) =
+      Channel.observations(m.tv, x.tv) ++ Channel.observations(m.radio, x.radio) :+ (m.Noise := x.noise)
+
   object Y extends Site[Tensor1[Time, Float32]]
 
-  object media extends Media
-  object solo extends Channel
+  object media extends Media, Model
+  object solo extends Channel, Model
   import media.{tv, radio, Noise}
 
   lazy val tvSpend = Tensor1(Axis[Time]).fromArray(Array(1f, 2f, 3f))
@@ -68,7 +70,7 @@ class ModelSuite extends munit.FunSuite:
 
   test("an instance that is not an object is named explicitly"):
     val regions = (0 until 2).map: i =>
-      new Channel:
+      new Channel with Model:
         override def name = s"region$i"
     assertEquals(regions.map(_.Effect.name), Seq("region0.Effect", "region1.Effect"))
 
@@ -136,7 +138,7 @@ class ModelSuite extends munit.FunSuite:
     val latent = Latent.discover:
       observe(Y := yData)(model)
     // the record also gives the observations, e.g. for a starting point
-    val p = latent.initWith(media.observations(mediaValues(2f, 0.5f, 1.5f))*)
+    val p = latent.initWith(Media.observations(media, mediaValues(2f, 0.5f, 1.5f))*)
     val v = latent.result(p).values
     assertEqualsFloat(v.tv.effect.item, 2f, 1e-5f)
     assertEqualsFloat(v.radio.effect.item, 0.5f, 1e-5f)

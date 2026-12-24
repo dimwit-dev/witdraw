@@ -42,6 +42,14 @@ trait Scope:
   /** A model declared in this scope, with the same `Prefix`. */
   trait Model extends ModelBase:
     type Prefix = Scope.this.Prefix
+    override private[witdraw] def declaredIn: Option[Scope] = Some(Scope.this)
+    // implements the member of Part that makes an object extend Model too
+    private[witdraw] def alsoExtendModel: Scope = Scope.this
+
+  /** A plate declared in this scope: it adds the axis `L`, see [[witdraw.Plate]]. */
+  trait Plate[L] extends PlateBase[L]:
+    type Prefix = Tuple.Concat[Scope.this.Prefix, Tuple1[L]]
+    override private[witdraw] def declaredIn: Option[Scope] = Some(Scope.this)
 
 object Scope:
   /** The scope outside all models. */
@@ -52,7 +60,8 @@ object Scope:
   given root: Scope = Root
 
 /** A model: it owns its random variables, its sites, and samples them in its
-  * `apply`, the joint distribution of its sites given its inputs.
+  * `apply`, the joint distribution of its sites given its inputs. An object
+  * that is a model always extends `Model`.
   * {{{
   * object regression extends Model:
   *   object Alpha extends Site[Tensor0[Float32]]
@@ -63,21 +72,21 @@ object Scope:
   * regression.Y.name   // "regression.Y"
   * }}}
   *
-  * A larger model is built from models, its parts. A part used more than
-  * once is a trait, and each object that extends it is one instance, with its
-  * own sites:
+  * A larger model is built from models. A model used more than once is
+  * written as a trait that extends [[Part]], and each object that extends it,
+  * and `Model`, is one instance, with its own sites:
   * {{{
-  * trait Linear extends Model:
+  * trait Linear extends Part:
   *   object Intercept extends Site[Tensor0[Float32]]
   *   def apply(x: Tensor2[Patient, Feature, Float32])(using ProbContext) = ...
   *
-  * trait Outcome extends Model:
-  *   object mean extends Linear
-  *   object scale extends Linear
+  * trait Outcome extends Part:
+  *   object mean extends Linear, Model
+  *   object scale extends Linear, Model
   *
   * object locationScale extends Model:
-  *   object bloodPressure extends Outcome
-  *   object cholesterol extends Outcome
+  *   object bloodPressure extends Outcome, Model
+  *   object cholesterol extends Outcome, Model
   *
   * locationScale.bloodPressure.mean.Intercept.name
   * // "locationScale.bloodPressure.mean.Intercept"
@@ -87,7 +96,7 @@ object Scope:
   * the result of a larger model, and so every prior and posterior sample,
   * carries it:
   * {{{
-  * trait Linear extends Model:
+  * trait Linear extends Part:
   *   object Intercept extends Site[Tensor0[Float32]]
   *   object Weights extends Site[Tensor1[Feature, Float32]]
   *   def apply(x: Tensor2[Patient, Feature, Float32])(using ProbContext) =
@@ -103,14 +112,28 @@ object Scope:
   *
   * A model is named like a site, after its object, and is inside the model
   * in whose body it is declared. Parameters of a model are trait parameters,
-  * e.g. `trait Linear(priorScale: Float)` and `object mean extends Linear(1f)`.
+  * e.g. `trait Linear(priorScale: Float) extends Part` and
+  * `object mean extends Linear(1f), Model`.
   * Data is an argument of its methods, e.g. `mean(x)`, not of the instance:
   * each new instance has new sites.
   *
   * An instance that is not an object, e.g. one of several created in a loop,
-  * needs an explicit name: `new Linear { override def name = s"region$i" }`.
+  * needs an explicit name:
+  * `new Linear with Model { override def name = s"region$i" }`.
   */
 type Model = Scope.Root.Model
+
+/** A model written once, as a trait, and used as several models: each object
+  * that extends it, and `Model`, is one of them, with its own sites. The
+  * `Model` an object extends is that of the place it is declared in, so a
+  * part can be used anywhere, also in a [[witdraw.Plate]], and its sites have
+  * the type of that place. An object that extends a part but not `Model` is
+  * a compile error.
+  */
+trait Part extends ModelBase:
+  // implemented only by Model: the compile error for an object that extends
+  // a part but not Model names this member
+  private[witdraw] def alsoExtendModel: Scope
 
 /** What all models have in common: a name, a path, and a scope for what is
   * declared inside them.
@@ -120,6 +143,12 @@ trait ModelBase(using parent: Scope) extends Scope:
   def path: List[String] = parent.path :+ name
 
   override private[witdraw] def parentScope: Option[Scope] = Some(parent)
+
+  /** The scope whose inner `Model` or `Plate` this model extends, which fixes
+    * its `Prefix`: the scope it is declared in, or [[Scope.Root]] for an
+    * instance of a trait that extends the top-level [[Model]].
+    */
+  private[witdraw] def declaredIn: Option[Scope] = None
 
   /** Sites and models declared in this model's body are inside it. */
   protected given Scope = this

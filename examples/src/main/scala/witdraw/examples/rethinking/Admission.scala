@@ -5,8 +5,7 @@ import dimwit.tensor.Labels
 import io.github.quafadas.table.*
 import scala.NamedTuple.{Names, DropNames}
 import dimwit.stats.HalfCauchy
-import dimwit.stats.Distribution
-import witdraw.{Draw, Model, Site, Support, SupportOf, stacked}
+import witdraw.{Draw, ItemContext, Model, Plate, Site, stacked}
 import dimwit.stats.Normal
 import dimwit.stats.MVNormal
 import dimwit.stats.Bernoulli
@@ -17,29 +16,6 @@ import witdraw.ProbContext
 import witdraw.observe
 import witdraw.inference.NUTS
 import dimwit.jax.Jax
-
-/** `extent.size` independent draws of a multivariate normal, one per value of
-  * `LBatch`.
-  */
-class IndependentMultivariateDist[LBatch: Label, L: Label](
-    extent: AxisExtent[LBatch],
-    dist: MVNormal[L, Float32]
-) extends Distribution[(LBatch, L), Float32]:
-
-  override def sample(key: Key): Tensor[(LBatch, L), Float32] =
-    key.splitvmap(Axis[LBatch] -> extent.size)(k => dist.sample(k))
-
-  override def logProb(value: Tensor[(LBatch, L), Float32]): Tensor0[LogProb] =
-    val z = value.vmap(Axis[LBatch])(v => dist.logProb(v))
-    z.sum
-
-object IndependentMultivariateDist:
-  /** Normal draws take any value. */
-  given [LBatch, L]: SupportOf[
-    IndependentMultivariateDist[LBatch, L],
-    (LBatch, L),
-    Float32
-  ] = _ => Support.Real()
 
 object AdmissionEx:
 
@@ -62,11 +38,18 @@ object AdmissionEx:
         extends Site[
           Tensor2[AB, Prime[AB], Float32]
         ] // the correlation of intercept and slope
-    object DeptAB
-        extends Site[
-          Tensor2[Dept, AB, Float32]
-        ] // intercept and slope per department, from a bivariate normal
     object Admission extends Site[Tensor1[Case, Bool]]
+
+    /** One department: its intercept and slope, a pair drawn from the
+      * bivariate normal of all departments. The plate repeats it for every
+      * department, independently given the mean and covariance; seen from
+      * outside, `InterceptSlope` has a value for each, a Tensor2[Dept, AB].
+      */
+    object dept extends Plate[Dept]:
+      object InterceptSlope extends Site[Tensor1[AB, Float32]]
+
+      def apply(mu: Tensor1[AB, Float32], cov: Tensor2[AB, Prime[AB], Float32])(using ItemContext) =
+        (interceptSlope = InterceptSlope ~ MVNormal(mu, cov))
 
     /** The admissions of the applications: `male` is 1 for a male applicant,
       * 0 otherwise, and `deptIndex` the department of each, out of `nDepts`.
@@ -86,11 +69,7 @@ object AdmissionEx:
 
       val muAB = stack(Seq(alpha, beta), Axis[AB])
       val covAB = sigma.outerProduct(sigma) * r
-      val perDept = new IndependentMultivariateDist[Dept, AB](
-        Axis[Dept] -> nDepts,
-        MVNormal(muAB, covAB)
-      )
-      val abPerDept = DeptAB ~ perDept
+      val abPerDept = dept.repeat(Axis[Dept] -> nDepts)(dept(muAB, covAB)).interceptSlope
 
       val alphaDeptValues = abPerDept.select(Axis[AB].at(0))
       val betaDeptValues = abPerDept.select(Axis[AB].at(1))
@@ -155,8 +134,8 @@ object AdmissionEx:
     val admission = Tensor1(Axis[Case]).fromArray(admitted.map(_ == 1).toArray)
     val male = Tensor1(Axis[Case]).fromArray(isMale.map(_.toFloat).toArray)
 
-    // The latent sites are Alpha, Beta, Sigma, R and DeptAB; the intercepts
-    // and slopes per department are the columns of DeptAB. Latent reads the
+    // The latent sites are Alpha, Beta, Sigma, R and dept.InterceptSlope; the
+    // intercepts and slopes per department are its columns. Latent reads the
     // supports off the distributions: the spreads (HalfCauchy) are sampled on
     // the log scale, and R (LKJ) through the correlation bijector, so it stays
     // a correlation matrix.

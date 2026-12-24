@@ -289,10 +289,12 @@ model. Parts of a model's code, e.g. a prior and a likelihood, go in the same
 object, and other uses than the joint distribution get named methods. A model
 has a descriptive lowercase name, e.g. `regression` or `globeTossing`.
 
-A larger model is built from models, its parts. A part used more than once is
-a trait, and each object extending it is one instance with its own sites.
-`object mean extends Linear` inside `object bloodPressure extends Outcome`
-inside `object locationScale extends Model` gives the site
+A larger model is built from models. A model used more than once is a trait
+that extends `Part`, and each object extending it and `Model` is one instance
+with its own sites: an object that is a model always extends `Model`.
+`object mean extends Linear, Model` inside
+`object bloodPressure extends Outcome, Model` inside
+`object locationScale extends Model` gives the site
 `locationScale.bloodPressure.mean.Intercept`. Any model can become a part of a
 larger one unchanged.
 
@@ -302,8 +304,11 @@ as the scope for its body, and `Scope.Root` is the default outside all models.
 At compile time, sites and models are declared with the inner traits of their
 scope, `Site` and `Model`, so their types know the scope: a site's type seen
 from outside, `All`, the type `:=` takes, is its declared type with the
-scope's `Prefix` in front. Today the prefix is always empty; it is the hook for
-scopes that add axes. Since sites are compared by identity, two instances of
+scope's `Prefix` in front: the axes of the plates around it. A `Part` leaves
+its prefix open, and the `Model` an instance extends, that of the place it is
+declared in, fixes it, so the same part has the right types inside and outside
+plates. `Part` declares a member that only `Model` implements, so an instance
+that forgets `Model` does not compile. Since sites are compared by identity, two instances of
 the same model never share a site, and the path only matters for display and
 errors.
 
@@ -329,7 +334,7 @@ File map of `core/src/main/scala/witdraw`:
 | --- | --- |
 | `ProbContext.scala` | `ProbProg`, `ProbContext`, `SampleStatement` |
 | `Site.scala` | `Site`, `SiteDef`, `~`, `Observation`, `SiteValues`, `ModelResult` |
-| `Model.scala` | `Scope` with its inner `Site`, `ScopedSite` (`:=`) and `Model`; the top-level `Model` |
+| `Model.scala` | `Scope` with its inner `Site`, `ScopedSite` (`:=`), `Model` and `Plate`; the top-level `Model` and `Part` |
 | `Interpreters.scala` | `ForwardSampler`, `ModelScorer` |
 | `Observe.scala` | `observe`, the shared `intercept` |
 | `Marginalize.scala` | `marginalize` |

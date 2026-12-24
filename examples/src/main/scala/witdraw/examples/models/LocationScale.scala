@@ -17,8 +17,9 @@ import witdraw.inference.NUTS
   * y_n ~ Normal(a + x_n · b,  exp(c + x_n · d))
   * }}}
   *
-  * The parts are models too, written as modules: a trait declares a part, and
-  * each object that extends it is one instance of it.
+  * The parts are models too, written as modules: a trait that extends
+  * [[Part]] declares a part, and each object that extends it, and `Model`, is
+  * one instance of it.
   *   - [[Linear]]: an intercept and weights, `intercept + x · weights`.
   *   - [[Outcome]]: two `Linear`s, one for the mean and one for the log-scale,
   *     and the outcome itself.
@@ -40,7 +41,7 @@ object LocationScale:
   trait Feature derives Label // one entry per feature, e.g. age and weight
 
   /** `intercept + x · weights`, with normal priors of scale `priorScale`. */
-  trait Linear(priorScale: Float) extends Model:
+  trait Linear(priorScale: Float) extends Part:
     object Intercept extends Site[Tensor0[Float32]]
     object Weights extends Site[Tensor1[Feature, Float32]]
 
@@ -66,9 +67,9 @@ object LocationScale:
   /** One outcome: its mean and log-scale are linear in the features. The
     * log-scale has tighter priors, as it acts through `exp`.
     */
-  trait Outcome extends Model:
-    object mean extends Linear(priorScale = 1f)
-    object scale extends Linear(priorScale = 0.5f)
+  trait Outcome extends Part:
+    object mean extends Linear(priorScale = 1f), Model
+    object scale extends Linear(priorScale = 0.5f), Model
     object Y extends Site[Tensor1[Patient, Float32]]
 
     /** The outcome, and the values of its mean and scale. */
@@ -83,8 +84,8 @@ object LocationScale:
 
   /** The model: two outcomes measured on the same patients. */
   object locationScale extends Model:
-    object bloodPressure extends Outcome
-    object cholesterol extends Outcome
+    object bloodPressure extends Outcome, Model
+    object cholesterol extends Outcome, Model
 
     /** The values of all parameters of the model. */
     case class Values(bloodPressure: Outcome.Values, cholesterol: Outcome.Values)
