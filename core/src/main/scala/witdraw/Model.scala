@@ -1,16 +1,55 @@
 package witdraw
 
-/** Where a site or a model is declared: the path of names of the [[Model]]s
-  * around it. Sites declared outside any model are in [[Scope.root]], with an
-  * empty path.
+import dimwit.*
+
+/** Where a site or a model is declared, e.g. the body of a model, which
+  * gives it its name. Sites and models are declared with the scope's own inner
+  * traits, `Site` and `Model`, so that their types know the scope they are in.
+  * Outside all models, the scope is [[Scope.Root]].
   */
 trait Scope:
+
+  /** Axes in front of the declared axes of the sites in this scope, when seen
+    * from outside, e.g. in `:=`. Empty unless the scope adds axes.
+    */
+  type Prefix <: Tuple
+
   def path: List[String]
+
+  /** The scope this one is declared in, at runtime. */
+  private[witdraw] def parentScope: Option[Scope] = None
+
+  /** A site declared in this scope: `Site[Tensor[T, V]]` is
+    * `ScopedSite[T, V]`.
+    */
+  type Site[Ten <: Tensor[?, ?]] = Ten match
+    case Tensor[t, v] => ScopedSite[t, v]
+
+  /** A site declared in this scope, with values `Tensor[T, V]`. */
+  trait ScopedSite[T <: Tuple, V] extends SiteDef[T, V]:
+
+    /** The tensor type of the site seen from outside: [[Value]] with the
+      * scope's `Prefix` in front.
+      */
+    type All = Tensor[Tuple.Concat[Scope.this.Prefix, T], V]
+
+    /** An observation of this site, to pass to [[observe]]. */
+    // the type of `value` is written out, not as `All`, so that a type error
+    // shows the expected tensor type rather than the alias
+    def :=(value: Tensor[Tuple.Concat[Scope.this.Prefix, T], V]): Observation[Tuple.Concat[Scope.this.Prefix, T], V] =
+      Observation(this.asInstanceOf[SiteDef[Tuple.Concat[Scope.this.Prefix, T], V]], value)
+
+  /** A model declared in this scope, with the same `Prefix`. */
+  trait Model extends ModelBase:
+    type Prefix = Scope.this.Prefix
 
 object Scope:
   /** The scope outside all models. */
-  given root: Scope with
+  object Root extends Scope:
+    type Prefix = EmptyTuple
     def path = Nil
+
+  given root: Scope = Root
 
 /** A model: it owns its random variables, its sites, and samples them in its
   * `apply`, the joint distribution of its sites given its inputs.
@@ -71,9 +110,16 @@ object Scope:
   * An instance that is not an object, e.g. one of several created in a loop,
   * needs an explicit name: `new Linear { override def name = s"region$i" }`.
   */
-trait Model(using parent: Scope) extends Scope:
+type Model = Scope.Root.Model
+
+/** What all models have in common: a name, a path, and a scope for what is
+  * declared inside them.
+  */
+trait ModelBase(using parent: Scope) extends Scope:
   def name: String = getClass.getSimpleName.stripSuffix("$")
   def path: List[String] = parent.path :+ name
+
+  override private[witdraw] def parentScope: Option[Scope] = Some(parent)
 
   /** Sites and models declared in this model's body are inside it. */
   protected given Scope = this

@@ -63,9 +63,10 @@ everywhere, because observing or tracing it would be ambiguous.
 
 A site is a named random variable, declared as an object with the tensor type
 of its values: `object Beta extends Site[Tensor1[Feature, Float32]]`.
-`Site[Tensor[T, V]]` is the match type `SiteDef[T, V]`, so shape and dtype are
-part of the site's type. Sites are compared by identity; the name is for
-display and comes from the object and its enclosing models.
+Inside a model, `Site` is the model's own inner type: `Site[Tensor[T, V]]` is
+its `ScopedSite[T, V]`, a `SiteDef[T, V]`, so shape and dtype are part of the
+site's type. Sites are compared by identity; the name is for display and
+comes from the object and its enclosing models.
 
 `Beta ~ dist` builds a `SampleStatement` and passes it to the context. The
 statement carries everything a handler or interpreter needs:
@@ -295,11 +296,16 @@ inside `object locationScale extends Model` gives the site
 `locationScale.bloodPressure.mean.Intercept`. Any model can become a part of a
 larger one unchanged.
 
-The mechanism is a given `Scope`. Every `SiteDef` and `Model` takes the
-enclosing scope as a `using` parameter; a model provides itself as the scope
-for its body, and `Scope.root` is the default outside all models. Since sites
-are compared by identity, two instances of the same model never share a site,
-and the path only matters for display and errors.
+The mechanism is the `Scope`. At runtime, every `SiteDef` and `Model` takes the
+enclosing scope as a `using` parameter, for its name: a model provides itself
+as the scope for its body, and `Scope.Root` is the default outside all models.
+At compile time, sites and models are declared with the inner traits of their
+scope, `Site` and `Model`, so their types know the scope: a site's type seen
+from outside, `All`, the type `:=` takes, is its declared type with the
+scope's `Prefix` in front. Today the prefix is always empty; it is the hook for
+scopes that add axes. Since sites are compared by identity, two instances of
+the same model never share a site, and the path only matters for display and
+errors.
 
 A model can return a typed record of its values (e.g. a `case class Values`)
 alongside its output. Such records are tensor trees, so they appear in the
@@ -323,7 +329,7 @@ File map of `core/src/main/scala/witdraw`:
 | --- | --- |
 | `ProbContext.scala` | `ProbProg`, `ProbContext`, `SampleStatement` |
 | `Site.scala` | `Site`, `SiteDef`, `~`, `Observation`, `SiteValues`, `ModelResult` |
-| `Model.scala` | `Scope`, `Model` |
+| `Model.scala` | `Scope` with its inner `Site`, `ScopedSite` (`:=`) and `Model`; the top-level `Model` |
 | `Interpreters.scala` | `ForwardSampler`, `ModelScorer` |
 | `Observe.scala` | `observe`, the shared `intercept` |
 | `Marginalize.scala` | `marginalize` |

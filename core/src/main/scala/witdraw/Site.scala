@@ -17,16 +17,22 @@ import dimwit.tensor.{Labels, Tensor}
   * sites, even if they have the same name. The name is only used for display,
   * e.g. in error messages. A site declared inside a [[Model]] is named by the
   * model's path, e.g. `regression.Alpha`.
+  *
+  * Inside a model, `Site` is the model's own, see [[Scope.Site]]; this one is
+  * for sites outside any model.
   */
-type Site[Ten <: Tensor[?, ?]] = Ten match
-  case Tensor[t, v] => SiteDef[t, v]
+type Site[Ten <: Tensor[?, ?]] = Scope.Root.Site[Ten]
 
-/** The trait behind [[Site]]: `Site[Tensor[T, V]]` is `SiteDef[T, V]`. Code
-  * that works with any site uses `SiteDef[T, V]` or `SiteDef[?, ?]`.
+/** The trait behind [[Site]]: every site is a `SiteDef[T, V]`, with values
+  * `Tensor[T, V]`. Code that works with any site uses `SiteDef[T, V]` or
+  * `SiteDef[?, ?]`.
   */
 trait SiteDef[T <: Tuple, V](using val labels: Labels[T], owner: Scope):
   def name: String =
     (owner.path :+ getClass.getSimpleName.stripSuffix("$")).mkString(".")
+
+  /** The scope the site is declared in. */
+  private[witdraw] def scope: Scope = owner
 
   /** The tensor type of this site, e.g. `Beta.Value` in a parameter record. */
   type Value = Tensor[T, V]
@@ -45,9 +51,6 @@ trait SiteDef[T <: Tuple, V](using val labels: Labels[T], owner: Scope):
     ctx.sample(
       SampleStatement(this, dist, supportOf(dist), value = None)
     )
-
-  /** An observation of this site, to pass to [[observe]]. */
-  def :=(value: Tensor[T, V]): Observation[T, V] = Observation(this, value)
 
   override def toString: String = s"Site($name)"
 
