@@ -24,6 +24,21 @@ type WithAxis[L] = [X] =>> X match
 )
 trait ItemContext extends ProbContext
 
+/** A transformation of the code of one item of a plate, e.g. summing out a
+  * site of the item.
+  */
+trait ItemTransform:
+  def apply[A](body: ItemContext ?=> A): ItemContext ?=> A
+
+/** The transformations that the contexts outside ask `plate` to apply to the
+  * code of every item, outermost first: the way for a transformation of a
+  * whole model to act inside the items, e.g. [[marginalize]], which sums out
+  * a site of the plate in every item. The plate needs to know nothing about
+  * them.
+  */
+final case class ItemTransforms(plate: PlateBase[?]) extends Query[Seq[ItemTransform]]:
+  def default = Seq.empty
+
 /** A part of a model that is repeated, once for each item along the axis
   * `L`, the items independent of each other given what the plate is passed:
   * a plate, as in plate notation.
@@ -68,7 +83,7 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
       tree: TensorTree[NamedTuple[N, Tuple.Map[Vs, WithAxis[L]]]]
   ): NamedTuple[N, Tuple.Map[Vs, WithAxis[L]]] =
     val items = Jax.jnp.arange(extent.size)
-    tree.fromPyTree(Repetition(extent, items, _ => body, itemTree).run(outer))
+    tree.fromPyTree(Repetition(extent, items, _ => body, itemTree, outer).run())
 
   /** `body` run for every entry of `x` along `L`, e.g. the features of every
     * data point, the results stacked along `L`.
@@ -92,7 +107,7 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
       val extent = AxisExtent(Axis[L], x.shape.dimensions.head)
       val items = xTree.toPyTree(x).as[py.Dynamic]
       tree.fromPyTree(
-        Repetition(extent, items, i => body(itemXTree.fromPyTree(i)), itemTree).run(outer)
+        Repetition(extent, items, i => body(itemXTree.fromPyTree(i)), itemTree, outer).run()
       )
 
   private def summonLabels[T <: Tuple, V](x: Tensor[L *: T, V])(using Labels[T]): Labels[L *: T] =
@@ -148,47 +163,46 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
   private final class Repetition[A](
       extent: AxisExtent[L],
       items: py.Dynamic,
-      bodyAt: py.Dynamic => ItemContext ?=> A,
-      outTree: TensorTree[A]
-  ):
-    /** The value of every site sent out so far, all items stacked. */
-    private val known = mutable.LinkedHashMap.empty[SiteDef[?, ?], py.Dynamic]
+      itemCode: py.Dynamic => ItemContext ?=> A,
+      outTree: TensorTree[A],
+      outer: ProbContext
+  ) extends Vectorised[A](outer):
 
-    def run(outer: ProbContext): py.Dynamic =
-      var result: Option[py.Dynamic] = None
-      while result.isEmpty do
-        val (out, next) = runItems(known.toMap, Target.None)
-        next match
-          case None => result = Some(out.bracketAccess(0))
-          case Some((site, support)) =>
-            send(
-              site.asInstanceOf[SiteDef[Tuple, Any]],
-              support.asInstanceOf[Support[Tuple, Any]],
-              out.bracketAccess(1),
-              outer
-            )
-      result.get
+    protected def entries: py.Dynamic = items
+    protected def perEntry: Boolean = true
+    protected def weighs: Boolean = false
 
-    /** Sends `site` out, with its lifted distribution and support, and keeps
-      * its value. `bounds` are the bounds of its support in every item, see
-      * [[boundsOf]].
+    /** The code of an item, with the transformations that the contexts
+      * outside ask for wrapped around it, see [[ItemTransforms]].
       */
-    private def send[T <: Tuple, V](
-        site: SiteDef[T, V],
-        support: Support[T, V],
-        bounds: py.Dynamic,
-        outer: ProbContext
-    ): Unit =
-      given Labels[T] = site.labels
+    private val bodyAt: py.Dynamic => ItemContext ?=> A =
+      val transforms = outer.ask(ItemTransforms(PlateBase.this))
+      item => transforms.foldRight[ItemContext ?=> A](itemCode(item))((t, body) => t(body))
+
+    protected def code(item: py.Dynamic)(using ItemContext): A = bodyAt(item)
+
+    protected def own[T <: Tuple, V](statement: SampleStatement[T, V], item: py.Dynamic): Option[Tensor[T, V]] =
+      checkInside(statement.site)
+      None
+
+    def run(): py.Dynamic = sendAll(Some(outTree)).result
+
+    /** Sends the site out, all items stacked, with its lifted distribution
+      * and support.
+      */
+    protected def send(u: Unknown, out: Out): Unit =
+      val site = u.site.asInstanceOf[SiteDef[Tuple, Any]]
+      given Labels[Tuple] = site.labels
       // outside the plate, the site is the same object, with all items stacked
-      val whole = site.asInstanceOf[SiteDef[L *: T, V]]
-      val value = outer.sample(
-        SampleStatement(whole, lifted(site, known.toMap), liftedSupport(support, bounds), value = None)
-      )
-      known(site) = TensorTree.tensor[L *: T, V].toPyTree(value).as[py.Dynamic]
+      val whole = site.asInstanceOf[SiteDef[L *: Tuple, Any]]
+      val tree = TensorTree.tensor[L *: Tuple, Any]
+      val value = if u.observed then Some(tree.fromPyTree(out.observed)) else None
+      val support = liftedSupport(u.support.asInstanceOf[Support[Tuple, Any]], out.bounds)
+      val v = outer.sample(SampleStatement(whole, lifted(site, known.toMap), support, value))
+      known(site) = tree.toPyTree(v).as[py.Dynamic]
 
     /** The support of a site, all items stacked, from its support in an item
-      * and its bounds in every item, see [[boundsOf]]: the same kind of
+      * and its bounds in every item, see [[Vectorised.boundsOf]]: the same kind of
       * support, with stacked bounds, and every item on the simplex for a
       * simplex. Other supports are unknown, so such a site cannot be latent.
       */
@@ -196,21 +210,12 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
         support: Support[T, V],
         bounds: py.Dynamic
     ): Support[L *: T, V] =
-      val whole = TensorTree.tensor[L *: T, V]
-      def stacked(b: py.Dynamic) = whole.fromPyTree(b)
-      val lifted: Support[?, ?] = support match
-        case Support.Real()          => Support.Real[L *: T, V]()
-        case Support.GreaterThan(_)  => Support.GreaterThan(stacked(bounds))
-        case Support.Interval(_, _)  =>
-          Support.Interval(stacked(bounds.bracketAccess(0)), stacked(bounds.bracketAccess(1)))
-        case Support.Integers(_, _)  =>
-          Support.Integers(stacked(bounds.bracketAccess(0)), stacked(bounds.bracketAccess(1)))
-        case Support.Booleans()      => Support.Booleans[L *: T]()
-        case Support.Discrete()      => Support.Discrete[L *: T, V]()
-        case s: Support.Simplex[lx, ?] =>
-          given Label[lx] = s.label
-          Support.Rowwise[L, lx, V](Support.Simplex[lx, V]())
-        case _ => Support.Unknown[L *: T, V]()
+      val lifted: Support[?, ?] = Vectorised.withBounds(support, bounds, TensorTree.tensor[L *: T, V]).getOrElse:
+        support match
+          case s: Support.Simplex[lx, ?] =>
+            given Label[lx] = s.label
+            Support.Rowwise[L, lx, V](Support.Simplex[lx, V]())
+          case _ => Support.Unknown[L *: T, V]()
       lifted.asInstanceOf[Support[L *: T, V]]
 
     /** The distribution of `site`, all items stacked: each item drawn
@@ -226,98 +231,10 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
       new Distribution[L *: T, V]:
         def sample(k: Random.Key): Tensor[L *: T, V] =
           val keys = TensorTree.tensor[Tuple1[L], Random.Key].toPyTree(k.splitToTensor(extent))
-          whole.fromPyTree(runItems(before, Target.Draw(site, keys.as[py.Dynamic]))._1)
+          whole.fromPyTree(runEntries(before, Target.Draw(site, keys.as[py.Dynamic]))._1.target)
 
         def logProb(x: Tensor[L *: T, V]): Tensor0[LogProb] =
           val xs = whole.toPyTree(x).as[py.Dynamic]
           val perItem = TensorTree.tensor[Tuple1[L], Float32]
-            .fromPyTree(runItems(before, Target.Score(site, xs))._1)
+            .fromPyTree(runEntries(before, Target.Score(site, xs))._1.target)
           LogProb(perItem.sum)
-
-    /** What a run of the items computes, besides their results. */
-    private enum Target:
-      /** Nothing: the run gives the items' results. */
-      case None
-
-      /** Draw `site` in every item, with the item's key from `keys`. */
-      case Draw(site: SiteDef[?, ?], keys: py.Dynamic)
-
-      /** The log-density of `site` at the item's value from `values`. */
-      case Score(site: SiteDef[?, ?], values: py.Dynamic)
-
-    /** The code of every item, vectorised, with the sites in `fixed` set to
-      * their values. Returns what `target` asks for, along a leading axis, and
-      * the first site that the code samples and that has no value yet, with
-      * its support in an item. Without target, what it returns is the items'
-      * results and the bounds of that support in every item.
-      *
-      * A site without value that is not the target gets a placeholder,
-      * drawn with a fixed key, so that the code runs on: the target only
-      * depends on the sites before it.
-      */
-    private def runItems(
-        fixed: Map[SiteDef[?, ?], py.Dynamic],
-        target: Target
-    ): (py.Dynamic, Option[(SiteDef[?, ?], Support[?, ?])]) =
-      val givenSites = fixed.keys.toVector
-      val (targetSite, targetData) = target match
-        case Target.None              => (scala.None, py.None)
-        case Target.Draw(site, keys)  => (Some(site), keys)
-        case Target.Score(site, xs)   => (Some(site), xs)
-      var firstUnknown: Option[(SiteDef[?, ?], Support[?, ?])] = scala.None
-
-      val inputs = py.Dynamic.global.tuple(
-        Seq(items, py.Dynamic.global.tuple(givenSites.map(fixed).toPythonCopy), targetData).toPythonCopy
-      )
-      val perItem = (entry: Jax.PyDynamic) =>
-        OnError.traceStack:
-          val item = entry.bracketAccess(0)
-          val givenItem = entry.bracketAccess(1)
-          val targetItem = entry.bracketAccess(2)
-          var targetOut: py.Any = py.None
-          var unknownBounds: py.Any = py.None
-          val sampled = mutable.Set.empty[SiteDef[?, ?]]
-
-          val ctx = new ItemContext:
-            def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] =
-              val site = statement.site
-              checkInside(site)
-              if !sampled.add(site) then throw sampledTwice(site)
-              val tree = TensorTree.tensor[T, V](using site.labels)
-              givenSites.indexOf(site) match
-                case i if i >= 0 => tree.fromPyTree(givenItem.bracketAccess(i))
-                case _ if targetSite.contains(site) =>
-                  target match
-                    case Target.Draw(_, _) =>
-                      val v = statement.distribution.sample(Random.Key(targetItem))
-                      targetOut = tree.toPyTree(v)
-                      v
-                    case _ =>
-                      val v = tree.fromPyTree(targetItem)
-                      targetOut = TensorTree.tensor[EmptyTuple, Float32]
-                        .toPyTree(statement.distribution.logProb(v).asFloat)
-                      v
-                case _ =>
-                  if firstUnknown.isEmpty then
-                    firstUnknown = Some((site, statement.support))
-                    unknownBounds = boundsOf(statement.support, tree)
-                  statement.distribution.sample(Random.Key(0))
-
-          val result = bodyAt(item)(using ctx)
-          if targetSite.isDefined then targetOut
-          else py.Dynamic.global.tuple(Seq(outTree.toPyTree(result), unknownBounds).toPythonCopy)
-
-      val out = Jax.jax_helper.vmap(perItem, 0)(inputs)
-      (out, firstUnknown)
-
-  /** The bounds of `support`, in an item, as a pytree: the lower bound, a
-    * pair of bounds, or none.
-    */
-  private def boundsOf[T <: Tuple, V](support: Support[T, V], tree: TensorTree[Tensor[T, V]]): py.Any =
-    def pair(lo: Tensor[T, V], hi: Tensor[T, V]) =
-      py.Dynamic.global.tuple(Seq(tree.toPyTree(lo), tree.toPyTree(hi)).toPythonCopy)
-    support match
-      case Support.GreaterThan(lo)  => tree.toPyTree(lo)
-      case Support.Interval(lo, hi) => pair(lo, hi)
-      case Support.Integers(lo, hi) => pair(lo, hi)
-      case _                        => py.None

@@ -49,7 +49,9 @@ lazy val refreshSnapshots =
 
 // Lets the compiler see a project's own resources, which VegaPlot.fromResource reads at compile time.
 lazy val resourcesAtCompileTime =
-  Compile / unmanagedClasspath += Attributed.blank((Compile / resourceDirectory).value)
+  Compile / unmanagedClasspath += Attributed.blank(
+    (Compile / resourceDirectory).value
+  )
 
 resolvers += Resolver.defaultLocal
 
@@ -69,7 +71,7 @@ lazy val core = (project in file("core"))
     name := "witdraw-core",
     description := "Typed probabilistic programming for Scala 3, built on DimWit",
     libraryDependencies ++= Seq(
-      "ch.contrafactus" %% "dimwit-core" % "0.3-SNAPSHOT",
+      "ch.contrafactus" %% "dimwit-core" % "0.4-SNAPSHOT",
       "org.scalameta" %% "munit" % "1.0.0" % Test
     ),
     Compile / packageSrc / publishArtifact := true,

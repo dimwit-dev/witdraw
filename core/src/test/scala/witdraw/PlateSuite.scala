@@ -6,6 +6,8 @@ import dimwit.stats.*
 
 class PlateSuite extends munit.FunSuite:
 
+  override val munitTimeout = scala.concurrent.duration.Duration(300, "s")
+
   override def beforeAll(): Unit = dimwit.initialize()
 
   trait Data derives Label

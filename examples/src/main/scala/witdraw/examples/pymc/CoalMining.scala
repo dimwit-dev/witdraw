@@ -21,12 +21,11 @@ import witdraw.inference.Summary.summary
   * one after it.
   *
   * The model is the same as in PyMC; inference differs. PyMC samples the
-  * discrete switchpoint with a Metropolis step. Here, inference uses
+  * discrete switchpoint with a Metropolis step. Here, `marginalize` sums it
+  * out, which is exact as it takes only 111 values, and inference uses
   * `p(rates, switchpoint | data) = p(rates | data) p(switchpoint | rates, data)`:
-  *   1. NUTS samples `p(rates | data)`, with the switchpoint summed out by
-  *      `marginalize`, which is exact as it takes only 111 values.
-  *   1. `recover` completes every draw with a switchpoint drawn from
-  *      `p(switchpoint | rates, data)`, which is exact too.
+  * NUTS samples `p(rates | data)`, and the result of every draw holds a
+  * switchpoint drawn from `p(switchpoint | rates, data)`, which is exact too.
   */
 object CoalMining:
 
@@ -102,19 +101,16 @@ object CoalMining:
       Tensor1(Axis[Year]).fromArray(observed.map(_._2).toArray)
     val counts = Tensor1(Axis[Year]).fromArray(observed.map(_._1).toArray)
 
-    // Step 1: NUTS on p(rates | data), with the switchpoint summed out
+    // NUTS on p(rates | data), with the switchpoint summed out
     val posterior =
       Latent.discover:
         marginalize(SwitchPoint):
           observe(Disasters := counts)(coalMining(observedYears))
-    println(
-      s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}, " +
-        s"summed out: ${posterior.marginalizedSites.map(_.name).mkString(", ")}"
-    )
+    println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numChains = 4
     val numDraws = 1000
-    val Seq(initKey, chainsKey, recoverKey) = Random.Key(42).split(3)
+    val Seq(initKey, chainsKey) = Random.Key(42).split(2)
     val starts = initKey.split(numChains).map(posterior.initRandom(_))
     def chain(key: Random.Key, start: posterior.Params) =
       val (warmupKey, sampleKey) = key.split2()
@@ -130,10 +126,9 @@ object CoalMining:
       s"NUTS divergences: ${chains.map(_.numDivergent).sum} / ${numChains * numDraws}"
     )
 
-    // Step 2: complete every draw with switchpoint ~ p(switchpoint | rates, data)
-    val recovered = posterior.recover(chains, recoverKey)
-
-    tracePlot(recovered)(s =>
+    // the result of every draw holds a switchpoint drawn from
+    // p(switchpoint | rates, data)
+    tracePlot(chains)(s =>
       (
         switchpoint = s.switchpoint.asFloat32,
         earlyRate = s.earlyRate,
@@ -141,7 +136,7 @@ object CoalMining:
       )
     ).plot()
     println(
-      summary(recovered)(s =>
+      summary(chains)(s =>
         (
           switchpoint = s.switchpoint.asFloat32,
           earlyRate = s.earlyRate,
@@ -150,19 +145,12 @@ object CoalMining:
       )
     )
 
-    // Instead of the recovered draws, the exact posterior of the switchpoint
-    // given the rates, averaged over the draws: the same posterior, with less
-    // noise
-    val switchpointPosterior = posterior.posteriorOf(SwitchPoint, chains)
-    val switchpoints = posterior.valuesOf(SwitchPoint)
+    // the posterior of the switchpoint: the frequencies of its draws
+    val drawn = chains.flatMap(_.samples.map(_.switchpoint.item))
+    val switchpointPosterior = years.map(y => drawn.count(_ == y).toFloat / drawn.size)
     println("most likely switchpoints (last year of the early rate):")
-    for (year, p) <- switchpoints.toArray
-        .zip(switchpointPosterior.toArray)
-        .sortBy(-_._2)
-        .take(5)
+    for (year, p) <- years.zip(switchpointPosterior).sortBy(-_._2).take(5)
     do println(f"  $year: $p%.3f")
     switchpointSpec.plot(
-      _.data.values := switchpoints.toArray.toSeq
-        .zip(switchpointPosterior.toArray)
-        .map((year, p) => (year = year, probability = p))
+      _.data.values := years.zip(switchpointPosterior).map((year, p) => (year = year, probability = p))
     )

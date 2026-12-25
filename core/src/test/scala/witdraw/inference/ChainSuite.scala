@@ -9,7 +9,7 @@ class ChainSuite extends munit.FunSuite:
   case class Info(divergent: Boolean)
   given SamplerInfo[Info] = _.divergent
 
-  val chain = Chain(Seq(1f -> Info(false), 2f -> Info(true), 3f -> Info(true)))
+  val chain = Chain(Seq(1f -> Info(false), 2f -> Info(true), 3f -> Info(true)), dimwit.random.Random.Key(0))
 
   test("size and positions"):
     assertEquals(chain.size, 3)
@@ -20,9 +20,9 @@ class ChainSuite extends munit.FunSuite:
     assertEquals(chain.numDivergent, 2)
 
   test("draws without info have no divergences"):
-    assertEquals(Chain(Seq(1f -> (), 2f -> ())).numDivergent, 0)
+    assertEquals(Chain(Seq(1f -> (), 2f -> ()), dimwit.random.Random.Key(0)).numDivergent, 0)
 
   test("samples are the model's results at each position"):
     // the model's result is the position, doubled
-    given ModelResult[Float, (x: Float)] = p => (x = p * 2)
+    given ModelResult[Float, (x: Float)] = (p, _) => (x = p * 2)
     assertEquals(chain.samples.map(_.x), Seq(2f, 4f, 6f))

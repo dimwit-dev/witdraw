@@ -50,7 +50,7 @@ class ProbContextSuite extends munit.FunSuite:
   test("ForwardSampler.sample over a chain runs the model at each of its draws"):
     val latent = Latent.discover(observe(Y := yData)(model))
     val starts = Key(4).split(5).map(latent.initRandom(_))
-    val chain = inference.Chain(starts.map(_ -> ()))
+    val chain = inference.Chain(starts.map(_ -> ()), Key(0))
     val replicated = ForwardSampler.sample(Key(2), chain): s =>
       observe(Mu := s.mu, Sigma := s.sigma)(model)
     assertEquals(replicated.size, 5)
@@ -68,6 +68,23 @@ class ProbContextSuite extends munit.FunSuite:
     assert(locations.forall(_.sigma.item > 0f))
     val mus: Seq[Tensor0[Float32]] = ForwardSampler.sample(Key(3), 4)(prior.mu)
     assertEquals(mus.size, 4)
+
+  test("ForwardSampler answers Randomness purely: the same key for a site, other keys for other sites"):
+    def keys(using c: ProbContext) =
+      val first = c.ask(Randomness(Mu))
+      val mu = Mu ~ Normal(0f, 10f)
+      (first, c.ask(Randomness(Mu)), c.ask(Randomness(Sigma)), mu)
+    val (a, b, c, _) = ForwardSampler.run(Key(3))(keys)
+    assertEquals(a, b)
+    assertNotEquals(a, c)
+    assertEquals(ModelScorer.runWithResult(observe(Mu := Tensor0(0f))(keys))._1._1, None)
+
+  test("asking for Randomness changes no site's draw"):
+    def asking(using c: ProbContext) =
+      c.ask(Randomness(Sigma))
+      prior
+    val (x, y) = (ForwardSampler.run(Key(4))(asking), ForwardSampler.run(Key(4))(prior))
+    assertEquals((x.mu.item, x.sigma.item), (y.mu.item, y.sigma.item))
 
   test("a model can be stored as a ProbProg value and run later"):
     val stored: ProbProg[Tensor0[Float32]] = model.mu
@@ -115,7 +132,7 @@ class ProbContextSuite extends munit.FunSuite:
     val seen = mutable.ListBuffer.empty[String]
     def recordSites[A](block: ProbProg[A])(using outer: ProbContext): A =
       block(using
-        new ProbContext:
+        new Handler(outer):
           def sample[T <: Tuple, V](
               s: SampleStatement[T, V]
           ): Tensor[T, V] =

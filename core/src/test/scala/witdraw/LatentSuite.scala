@@ -64,7 +64,7 @@ class LatentSuite extends munit.FunSuite:
 
   test("the samples of a chain are the model's results at each draw"):
     val starts = Key(4).split(5).map(latent.initRandom(_))
-    val chain = inference.Chain(starts.map(_ -> ()))
+    val chain = inference.Chain(starts.map(_ -> ()), Key(0))
     assertEquals(chain.samples.map(_.mu.item), starts.map(latent.result(_).mu.item))
     assertEquals(chain.samples.map(_.y.toArray.toSeq).distinct, Seq(yData.toArray.toSeq))
 

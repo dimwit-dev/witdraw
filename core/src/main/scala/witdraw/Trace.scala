@@ -15,8 +15,7 @@ case class TraceEntry[T <: Tuple, V](
     distribution: Distribution[T, V],
     value: Tensor[T, V],
     fixed: Boolean,
-    support: Support[T, V],
-    marginalized: Boolean = false
+    support: Support[T, V]
 ):
 
   /** The log-density of the value under the site's distribution. */
@@ -80,7 +79,7 @@ final class Trace(val entries: Seq[TraceEntry[?, ?]]) extends SiteValues:
 def withTrace[A](model: ProbProg[A])(using outer: ProbContext): (A, Trace) =
   val entries = mutable.LinkedHashMap.empty[SiteDef[?, ?], TraceEntry[?, ?]]
   val result = model(using
-    new ProbContext:
+    new Handler(outer):
       def sample[T <: Tuple, V](
           statement: SampleStatement[T, V]
       ): Tensor[T, V] =
@@ -92,8 +91,7 @@ def withTrace[A](model: ProbProg[A])(using outer: ProbContext): (A, Trace) =
           statement.distribution,
           value,
           fixed = statement.value.isDefined,
-          statement.support,
-          statement.marginalized
+          statement.support
         )
         value
   )

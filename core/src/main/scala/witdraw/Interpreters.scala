@@ -7,6 +7,16 @@ import me.shadaj.scalapy.py
 import me.shadaj.scalapy.py.SeqConverters
 import witdraw.inference.Chain
 
+/** Whether the run draws values, and if so the key for `site` to draw
+  * something that is not a site with, e.g. the value of a site summed out,
+  * for the model's result: a key no site gets. The answer is a fact about
+  * the run: asking again gives the same key, and different sites get
+  * independent keys. [[ForwardSampler]] answers with a key; interpreters
+  * that do not draw, e.g. [[ModelScorer]], answer none.
+  */
+final case class Randomness(site: SiteDef[?, ?]) extends Query[Option[Random.Key]]:
+  def default = None
+
 /** Runs a model forward: free sites are drawn from their distributions,
   * sites whose value a handler fixed, e.g. observed ones, keep that value. The
   * result is the model's own return value.
@@ -15,15 +25,25 @@ object ForwardSampler:
   def run[A](key: Random.Key)(model: ProbProg[A]): A =
     model(using
       new ProbContext:
-        private var nextKey = key
+        // the keys of the sites, and apart from them, the key that
+        // Randomness is answered from
+        private val (siteKey, otherKey) = key.split2()
+        private var nextKey = siteKey
+
+        private def freshKey(): Random.Key =
+          val (keep, use) = nextKey.split2()
+          nextKey = keep
+          use
 
         def sample[T <: Tuple, V](
             statement: SampleStatement[T, V]
         ): Tensor[T, V] =
-          statement.value.getOrElse:
-            val (keep, use) = nextKey.split2()
-            nextKey = keep
-            statement.distribution.sample(use)
+          statement.value.getOrElse(statement.distribution.sample(freshKey()))
+
+        override def ask[R](query: Query[R]): R = query match
+          case Randomness(site) =>
+            Some(otherKey.foldIn(site.name.hashCode & 0x7fffffff))
+          case _ => query.default
     )
 
   /** `n` independent runs of `model`, each with its own key, split from
@@ -56,7 +76,9 @@ object ForwardSampler:
   )(model: R => ProbProg[A])(using TensorTree[A]): Seq[A] =
     val n = chain.size
     val stacked = py.Dynamic.global.tuple(Seq(Stacking.keys(key, n), Stacking.stack(chain.positions)).toPythonCopy)
-    Stacking.vmap(stacked, n)((e: (Tensor0[Random.Key], P)) => run(e._1.item)(model(result.result(e._2))))
+    Stacking.vmap(stacked, n): (e: (Tensor0[Random.Key], P)) =>
+      val (runKey, resultKey) = e._1.item.split2()
+      run(runKey)(model(result.result(e._2, resultKey)))
 
 /** Computes the log-density of a model in which every site has a value, e.g.
   * the unnormalised log posterior of a model observed on data, with the
@@ -79,5 +101,9 @@ object ModelScorer:
             )
           logProb = logProb + statement.distribution.logProb(value).asFloat
           value
+
+        // the outermost context, which draws nothing: e.g. to Randomness,
+        // it answers none
+        def ask[R](query: Query[R]): R = query.default
     )
     (result, logProb)

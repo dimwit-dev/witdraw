@@ -2,6 +2,7 @@ package witdraw
 package inference
 
 import dimwit.*
+import dimwit.random.Random
 
 /** The draws of one chain of a sampler, as from [[SamplingAlgorithm.sample]]:
   * a sequence of `(position, info)` pairs.
@@ -43,7 +44,7 @@ import dimwit.*
   * pool give each chain a thread of its own. Chains on the CPU then run at the
   * same time; on one GPU, JAX runs them one after the other.
   */
-final class Chain[P, I](val draws: Seq[(P, I)]):
+final class Chain[P, I](val draws: Seq[(P, I)], resultKey: Random.Key):
 
   /** The number of draws. */
   def size: Int = draws.size
@@ -55,9 +56,13 @@ final class Chain[P, I](val draws: Seq[(P, I)]):
 
   /** The model's result at each draw. To read a quantity over all draws,
     * stack it: `samples.map(_.mu).stacked` is a `Tensor1[Draw, Float32]`.
+    *
+    * What the model still draws at a draw, e.g. the sites summed out with
+    * [[marginalize]], it draws with a key of its own for each draw, split from
+    * the chain's: the same chain gives the same samples.
     */
   def samples[A](using model: ModelResult[P, A]): Seq[A] =
-    positions.map(model.result)
+    positions.zip(resultKey.split(size)).map(model.result)
 
   /** What the sampler reported about each draw. */
   def infos: Seq[I] = draws.map(_._2)

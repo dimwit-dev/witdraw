@@ -38,15 +38,14 @@ private[witdraw] final class ParamLayout(val slots: Vector[ParamLayout.Slot[?]])
     * The value of a site is computed when the model samples it, through the
     * bijector for the support of that statement, so a support may depend on
     * the values of the sites before it, e.g. `X ~ Uniform(0, sigma)`. Other
-    * sites, e.g. the observed ones or the ones summed out, are passed on as
-    * they are.
+    * sites, e.g. the observed ones, are passed on as they are.
     */
   def substitute[A](params: Flat)(model: ProbProg[A])(using
       outer: ProbContext
   ): (A, Tensor0[Float32]) =
     var logJacobian = Tensor0(0f)
     val result = model(using
-      new ProbContext:
+      new Handler(outer):
         def sample[T <: Tuple, V](
             statement: SampleStatement[T, V]
         ): Tensor[T, V] =
@@ -59,6 +58,10 @@ private[witdraw] final class ParamLayout(val slots: Vector[ParamLayout.Slot[?]])
               outer.sample(
                 statement.copy(value = Some(value.asInstanceOf[Tensor[T, V]]))
               )
+
+        override def ask[R](query: Query[R]): R = query match
+          case Fixed(site) if bySite.contains(site) => true
+          case _                                    => outer.ask(query)
     )
     (result, logJacobian)
 

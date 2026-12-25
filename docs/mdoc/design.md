@@ -46,18 +46,29 @@ Two kinds of contexts exist:
 | Kind | Role | Examples |
 | --- | --- | --- |
 | Interpreter | The outermost context. Decides each value and what a run produces. | `ForwardSampler` (draws free sites, returns the result), `ModelScorer` (requires every site observed, returns the log-density) |
-| Handler | Wraps the context it is given. Sees each statement of its block, may change or record it, then passes it outward. | `observe` (sets `value`), `marginalize` (sets `marginalized`), `withTrace` (records), `ParamLayout.substitute` (sets latent values from parameters) |
+| Handler | Wraps the context it is given. Sees each statement of its block, may change or record it, then passes it outward. | `observe` (sets `value`), `withTrace` (records), `ParamLayout.substitute` (sets latent values from parameters), `marginalize` (sums sites out, see below) |
 
 In `ForwardSampler.run(key)(withTrace(observe(Y := y)(model)))` a sample call
 travels from the model to `observe`, then `withTrace`, then `ForwardSampler`.
-Information flows outward only: an inner handler cannot see what an outer one
-decides. This is why decisions that depend on every condition on a site, such
-as summing it out, belong to the interpreter.
+Statements flow outward. A handler can also `ask` the contexts outside it a
+`Query`, whose answer flows back inward: whether a site is fixed further out
+(`Fixed`, answered by `observe` and `substitute`), which transformations a plate
+should apply to the code of each item (`ItemTransforms`, answered by
+`marginalize` with `sumOut`), and a key for drawing
+something that is not a site (`Randomness(site)`, answered by `ForwardSampler`
+with a key folded from a key no site gets and the site's name, so asking is
+read-only; `ModelScorer` answers that it does not draw). A
+handler extends `Handler(outer)`, which passes on the questions it does not
+answer; the interpreter answers the rest with the query's default. The core
+defines only `ask` and the open trait `Query`; each query is defined next to
+the code that uses it (`Fixed` in `Observe.scala`, `ItemTransforms` in
+`Plate.scala`, `Randomness` in `Interpreters.scala`), so a new
+transformation brings its own queries without changing the core.
 
-`observe` and `marginalize` share one implementation, `intercept`, which
-changes the statements of the named sites and checks that each is given once
-and sampled exactly once. A model that samples a site twice is an error
-everywhere, because observing or tracing it would be ambiguous.
+`observe` is built on `intercept`, which changes the statements of the named
+sites and checks that each is given once and sampled exactly once. A model
+that samples a site twice is an error everywhere, because observing or
+tracing it would be ambiguous.
 
 ## Sites, statements and supports
 
@@ -77,7 +88,6 @@ statement carries everything a handler or interpreter needs:
 | `distribution` | Its distribution, for drawing and for `logProb` |
 | `support` | The values the distribution can take |
 | `value` | The site's value, if a handler fixed it: data from `observe`, or a value inference sets, e.g. through `substitute`. Interpreters use it instead of drawing, and score it. |
-| `marginalized` | Set by `marginalize`: inference should sum this site out |
 
 The support is found at compile time: `~` takes a `SupportOf[D, T, V]` for the
 static type `D` of the distribution, e.g. `HalfNormal` gives
@@ -101,62 +111,43 @@ summed out.
 handlers further in have changed it, together with the value the outer context
 returned. It returns the model's result and a `Trace`: one `TraceEntry` per
 site, in sampling order, holding the site, distribution, value, support and the
-`fixed` and `marginalized` flags. Which sites are latent depends on the
+`fixed` flag. Which sites are latent depends on the
 handlers inside the trace: around `substitute(p)(model)` no site is.
 
 Traces are how witdraw learns the structure of a model without any static
 analysis: run it once, look at what happened. Put `withTrace` outside
-`observe` and `marginalize`, so it sees their marks. A `Trace` is also a
+`observe`, so it sees which sites are fixed. A `Trace` is also a
 `SiteValues`, so `trace(Sigma)` reads a site's value with its static type.
 
 ## Latent: the inference interpreter
 
-`Latent` turns a conditioned model into something inference can move in. It
-interprets the model on two latent spaces, one per kind of latent site, and
-both work the same way: built once from a trace, they condition the model on a
-point of their space through an ordinary handler.
-
-| | Continuous sites | Sites summed out |
-| --- | --- | --- |
-| Space | `ParamLayout`: a vector `p` along `LatentDim` | `Enumeration`: an index `k` along `Combination` |
-| Built by | `ParamLayout.of(entries)` | `Enumeration.of(entries, otherRun)` |
-| Conditions the model with | `layout.substitute(p)`, which also returns the log-Jacobian | `enumeration.condition(k)`, i.e. `observe` of the values in combination `k` |
-| A model without such sites | an empty vector | the trivial enumeration: one combination of no sites |
-
-A point `(p, k)` determines every latent site. The private `at(p, k)` composes
-both handlers around the model, and every other operation of `Latent` is built
-on it.
+`Latent` turns a conditioned model into something inference can move in: a
+vector `p` along `LatentDim`, laid out by a `ParamLayout`, one slot per latent
+site with its offset, size and bijector. `layout.substitute(p)` is an ordinary
+handler that sets every latent site to its value at `p` and sums the
+log-Jacobians; the private `at(p)` puts it around the model, and every other
+operation of `Latent` is built on it. Sites summed out with `marginalize` are
+not latent sites: the model itself sums them out, so `Latent` never sees them.
 
 ```mermaid
 flowchart TD
     D["<b>Latent.discover</b><br/>traces one forward run of the model"]
-    L["<b>ParamLayout: continuous sites</b><br/>a vector p along LatentDim<br/>one slot per site: offset, size, bijector<br/>substitute(p) sets values, sums log |det J|"]
-    E["<b>Enumeration: sites summed out</b><br/>an index k along Combination<br/>all combinations of their values<br/>condition(k) observes the values of k"]
-    A["<b>at(p, k): every latent site set</b><br/>substitute(p) around condition(k) around the model"]
-    S["<b>ModelScorer: densities</b><br/>logJoint(p): one run per k, vmapped<br/>logDensity, modelLogDensity: logSumExp over k<br/>posteriorOf, recover: softmax over k"]
-    F["<b>ForwardSampler: results</b><br/>result(p): the run at k = 0<br/>resultOf(draw): the run at the draw's k<br/>jit-compiled once, for all draws"]
+    L["<b>ParamLayout: latent sites</b><br/>a vector p along LatentDim<br/>one slot per site: offset, size, bijector"]
+    A["<b>at(p): every latent site set</b><br/>substitute(p) around the model,<br/>which sums log |det J|"]
+    S["<b>ModelScorer: densities</b><br/>logDensity, modelLogDensity"]
+    F["<b>ForwardSampler: results</b><br/>result(p), jit-compiled once, for all draws"]
     D --> L
-    D --> E
     L --> A
-    E --> A
     A --> S
     A --> F
 ```
 
-Discovery builds both spaces; `at(p, k)` composes their handlers around the
-model; `ModelScorer` and `ForwardSampler` run it to give densities and results.
-
-`Latent.discover(model)` builds both spaces from one forward run:
+`Latent.discover(model)` builds the layout from one forward run:
 
 1. Trace the model with a fixed key. Unobserved sites are latent.
-2. Reject sites that are both observed and marginalized, and latent sites that
-   are not `Float32` (they must be observed or summed out).
-3. Build the `Enumeration` of the marginalized sites. A second run with another
-   key checks that their values do not depend on other sites; it only happens
-   when something is summed out. The values come from the support (`Integers`,
-   `Booleans`), and the product of their counts is capped at 1,000,000
-   combinations.
-4. Build the `ParamLayout`: per latent site a `Slot` with its offset and size
+2. Reject latent sites that are not `Float32`: they must be observed or summed
+   out.
+3. Build the `ParamLayout`: per latent site a `Slot` with its offset and size
    in the vector, its traced value, and the flatten and unflatten functions of
    its bijector's unconstrained value.
 
@@ -172,68 +163,73 @@ and `chain.samples` are typed like a forward run.
 
 ## Scoring and reading results
 
-Every quantity `Latent` offers is one interpreter run over `at(p, k)`, or a
-reduction over `k` of such runs:
+Every quantity `Latent` offers is one interpreter run over `at(p)`:
 
 | Operation | How it is computed |
 | --- | --- |
-| `logJoint(p)` (private) | `ModelScorer.runWithResult(at(p, k))`, vmapped over all `k`: per combination, the model's log-density and the same plus the log-Jacobian |
-| `modelLogDensity(p)` | `logSumExp` over `k` of the model's log-density. Its maximum is the posterior mode, independent of the bijectors (MAP uses it). |
-| `logDensity(p)` | `logSumExp` over `k` of log-density plus log-Jacobian: the density of the unconstrained values (NUTS and Laplace use it) |
-| `result(p)` | `ForwardSampler.run(at(p, 0))`, jit-compiled. Only defined when the enumeration is trivial, since otherwise `p` does not fix the model's result. |
-| `resultOf(draw)` | The same compiled function at the draw's `(p, k)` |
+| `modelLogDensity(p)` | `ModelScorer.runWithResult(at(p))`: the model's log-density. Its maximum is the posterior mode, independent of the bijectors (MAP uses it). |
+| `logDensity(p)` | The same plus the log-Jacobian: the density of the unconstrained values (NUTS and Laplace use it) |
+| `result(p, key)` | `ForwardSampler.run(key)(at(p))`, jit-compiled once, for all draws. The key draws only the sites summed out; `result(p)` uses a fixed one |
 | `partOf(site)(v)` (internal) | The entries of a site in any vector over the parameters, e.g. a gradient or a mass matrix: the slot's part, without a bijector |
-
-For a model without sites summed out there is a single combination,
-`logSumExp` of one entry is that entry, and the formulas reduce to the familiar
-`log p(x, θ) + log |det J|`. `logSumExp` shifts by its maximum unless that is
-infinite, so a density of `-inf` stays `-inf` instead of becoming NaN.
 
 Starting values: `init` packs the traced values; `initWith(Sigma := …)` traces
 the model at the given values to get the supports there, then packs, and
 rejects values outside their support; `initRandom` draws every unconstrained
 coordinate uniformly in `[-radius, radius]`, as Stan does.
 
-## Marginalization: mark and interpret
+## Marginalization: a program transformation
 
 Gradient-based inference cannot move in discrete sites, so witdraw sums them
-out: `marginalize(SwitchPoint)(model)` marks the site, and `Latent` samples the
-continuous sites θ from the marginal posterior `p(θ | x) ∝ Σ_z p(θ, z, x)`. The
-model itself is unchanged: a forward run still draws the marked site.
+out: `marginalize(SwitchPoint)(model)` is the model with the marginal
+distribution `p(θ, x) = Σ_z p(θ, z, x)`, and `Latent`, NUTS, MAP and Laplace
+work on it unchanged. The summing is done by `sumOut(z)(block)`, a handler
+that owns its block, so it can run the block more than once:
 
-The split is deliberate. `marginalize` only sets a flag on the statement; the
-interpreter does the summing. A transforming handler that summed `z` out itself
-could not be conditioned on `z` afterwards: an `observe(Z := z)` around it is
-invisible to it, because handlers only see inward. Only the outermost
-interpreter knows every condition on a site, so it is the one that decides what
-to sum.
+1. The sites before `z` do not depend on it: they are sent out as they are.
+   Then `z`'s values are read from its support, given those sites.
+2. The block runs once for every value of `z`, vectorised: one branch per
+   value, each with a log-weight `log p(z = k) + log p(earlier sites | z = k)`.
+3. Every other site is sent out once, as an ordinary site, whose distribution
+   is its distribution given the sites before it, with `z` summed out: the
+   mixture `Σ_k w_k p(s | z = k, earlier)`, with weights from the log-weights.
+   It samples by choosing a branch, and scores by `logsumexp`. By the chain
+   rule, these distributions multiply to the marginal.
+4. The block's result is computed once more, with `z` drawn from its exact
+   posterior given all other sites, `p(z | θ, x)`. So the samples of a chain
+   hold draws of the joint posterior,
+   `p(θ, z | x) = p(θ | x) p(z | θ, x)`.
 
-So an observation outside the `marginalize` block wins: in
-`observe(Z := z)(marginalize(Z)(model))`, `Z` is observed and not summed out,
-e.g. a model that sums out its own site, used with that site fixed. An
-observation inside the block contradicts the mark, and `marginalize` rejects
-it.
+Each site sent out runs the block again, as a plate does; under jit this is
+compile time only. The draw of `z` uses the interpreter's key, asked with
+`Randomness(z)`: for `latent.result(p, key)`, that of `ForwardSampler.run(key)`.
+When the run does not draw, e.g. under `ModelScorer`, `z` is set to its most
+probable value instead.
+A chain keeps a key for its results, and `chain.samples` splits it into a key
+per draw. In a plate, each item answers `Randomness` with the key outside
+folded with its index, so the items draw independently.
 
-The discrete sites come back in two ways, both from the exact conditional
-`p(z | θ, x)`, which is the softmax over `k` of `logJoint(p)`:
+A site of a plate is summed out in every item: the plate asks the contexts
+outside with `ItemTransforms` which transformations to wrap around the code of
+each item, and `marginalize` answers with `sumOut` of its sites in that plate.
+So the plate knows nothing about marginalization; any transformation that acts
+per item can use the same query. The items are independent, so N items with K values each cost K
+runs, not K^N. The value summed out must stay in its item.
 
-- `posteriorOf(site)(p)` projects that softmax onto one site's values along
-  `Choice`. Averaged over a chain, `posteriorOf(site, chains)` estimates
-  `p(z | x)` with less noise than counting draws (Rao-Blackwellisation).
-- `recover(chains, key)` draws a combination for every draw at once with the
-  Gumbel-max trick and returns chains of `Draw`, a point `(p, k)`. Since
-  `p(θ, z | x) = p(θ | x) p(z | θ, x)`, recovered draws are draws from the
-  joint posterior, and `chain.samples` reads them as model results.
+Summed-out sites stay conditionable from outside: before summing, `sumOut`
+asks `Fixed(z)`, and when a handler outside fixes `z`, e.g. an
+`observe(Z := z)` around `marginalize(Z)(model)`, the block runs as it is and
+`z` is observed. An observation inside the block contradicts summing it out,
+and is an error.
 
-Both batch all draws into one compiled `vmap`. The draws are stacked on the
-host with NumPy first, because JAX's `stack` of thousands of small arrays is
-slow.
-
-Limits: a site summed out must be scalar, latent, with finitely many values
-that do not depend on other sites (`DiscreteUniform` with fixed bounds,
-`Categorical`, `Bernoulli`). Several sites are enumerated jointly as a
-Cartesian product, so the cost of each density evaluation grows with the
-product of their sizes.
+Limits: a site summed out must have finitely many values that do not depend
+on other sites (`DiscreteUniform` with fixed bounds, `Categorical`,
+`Bernoulli`), and outside plates it must be scalar. Under jit, every value is
+traced, also fixed bounds such as those of `DiscreteUniform(0, 3)`, so the
+run that reads the values evaluates whatever depends on no traced value at
+once (JAX's `ensure_compile_time_eval`): fixed bounds are numbers there, and
+bounds that depend on other sites stay traced and are an error. Several sites are summed out one inside
+the other, so the cost of each density evaluation grows with the product of
+their sizes.
 
 ## Inference
 
@@ -256,8 +252,9 @@ long as the latent, whose log-density it refers to.
 
 A `Chain[P, I]` holds `(position, info)` pairs. `chain.samples` maps each
 position to the model's result through a `ModelResult[P, A]` given: for
-`latent.Params` it is `latent.result`, for a recovered `Draw` it is
-`latent.resultOf`. Many draws are a `Seq` of the model's results, of any type;
+`latent.Params` it is `latent.result`. What the model still draws there, the
+sites summed out, it draws with a key per draw, split from a key the chain
+keeps, so the same chain gives the same samples. Many draws are a `Seq` of the model's results, of any type;
 `ForwardSampler.sample` computes them in one vectorised run and splits the
 result, so its model's result needs a `TensorTree`. A quantity over all draws
 is stacked with `stacked`, along the axis `Draw`, e.g.
@@ -323,8 +320,7 @@ result of the larger model and therefore in every prior and posterior sample.
 | Models are traced, never run eagerly by inference | NUTS, MAP and Laplace all trace the log-density (jit, grad, scan) | A model may not read a latent-dependent value with `.item`; branches on latent values use `where`. dimwit reports the error directly. Control flow on data is fine. |
 | Structure is learned from one forward run | No static analysis of Scala code | Which sites are latent, their shapes and the sizes in the layout must not depend on drawn values |
 | Bijectors are built per run, from the statement's support | Supports may depend on other sites | The layout fixes only offsets and sizes |
-| `marginalize` marks, `Latent` interprets | Marginalized sites stay conditionable by outer handlers | The summing is in the interpreter, not in a model transformation |
-| A model without sites summed out is the one-combination case | One code path for scoring and results | Plain models are scored through a `vmap` over an axis of size 1; no measurable slowdown in the test suite |
+| `marginalize` is a program transformation, `sumOut` | Inference needs to know nothing about summing out; it composes with plates, per item | A site summed out stays conditionable through the `Fixed` query; its draws come back in the model's result, not as parameters |
 | Posterior samples are model results | Prior and posterior read the same way, typed | `result` needs the model to return a `TensorTree` |
 | Many draws are a `Seq` of model results; `stacked` stacks a quantity along `Draw` | One rule for any result type, domain objects included; reductions over draws are tensor operations after `stacked` | Stacking is explicit, `samples.map(_.beta).stacked`; `ForwardSampler.sample` runs vectorised, so its model must be traceable |
 
@@ -332,17 +328,19 @@ File map of `core/src/main/scala/witdraw`:
 
 | File | Contents |
 | --- | --- |
-| `ProbContext.scala` | `ProbProg`, `ProbContext`, `SampleStatement` |
+| `ProbContext.scala` | `ProbProg`, `ProbContext`, `Handler`, `Query`, `SampleStatement` |
 | `Site.scala` | `Site`, `SiteDef`, `~`, `Observation`, `SiteValues`, `ModelResult` |
 | `Model.scala` | `Scope` with its inner `Site`, `ScopedSite` (`:=`), `Model` and `Plate`; the top-level `Model` and `Part` |
-| `Interpreters.scala` | `ForwardSampler`, `ModelScorer` |
-| `Observe.scala` | `observe`, the shared `intercept` |
+| `Interpreters.scala` | `ForwardSampler`, `ModelScorer`, the query `Randomness` |
+| `Observe.scala` | `observe`, the shared `intercept`, the query `Fixed` |
 | `Marginalize.scala` | `marginalize` |
+| `SumOut.scala` | `sumOut`: a site summed out by running its block for every value |
+| `Plate.scala` | `Plate`, `ItemContext`, `repeat`, `repeatOver`: a model repeated per item; the query `ItemTransforms` |
+| `Vectorised.scala` | The runner both share: code run vectorised over items or values, its sites sent out one at a time |
 | `Trace.scala` | `TraceEntry`, `Trace`, `withTrace` |
 | `Support.scala` | `Support`, `SupportOf`, support to bijector |
 | `Bijector.scala` | `Bijector`, `BijectorTo`, the standard bijectors |
 | `ParamLayout.scala` | The continuous latent space: slots, `substitute`, starting values |
-| `Enumeration.scala` | The discrete latent space: combinations, `condition`, `Choice` |
-| `Latent.scala` | The inference interpreter: `discover`, densities, results, `posteriorOf`, `recover` |
+| `Latent.scala` | The inference interpreter: `discover`, densities, results |
 | `inference/` | `SamplingAlgorithm`, `Chain`, `NUTS`, `MAP`, `Laplace`, `Diagnostics` |
 | `distributions/` | `Half`, `Inverse`, `Ordered`, LKJ and other distributions beyond dimwit's |

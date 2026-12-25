@@ -55,13 +55,13 @@ final class SamplingAlgorithm[P, S <: KernelState[P], I] private (
   ): Chain[P, I] =
     require(numDraws > 0, s"numDraws must be positive, but is $numDraws")
     // the first step runs on its own: it gives the structure of a draw
-    val (k1, k2) = key.split2()
+    val Seq(k1, k2, resultKey) = key.split(3)
     val (first, firstInfo) = step(k1, init(initial))
-    if numDraws == 1 then Chain(Seq((first.position, firstInfo)))
+    if numDraws == 1 then Chain(Seq((first.position, firstInfo)), resultKey)
     else
       val steps = Tensor(Shape(Axis[Draw] -> (numDraws - 1))).fill(0)
       val flats = compiledLoop(first, k2, steps)
-      Chain((first.position, firstInfo) +: unflattenAll((first.position, firstInfo), flats))
+      Chain((first.position, firstInfo) +: unflattenAll((first.position, firstInfo), flats), resultKey)
 
   /** The loop of [[sample]] from a state, compiled once. scan's outputs must
     * be tensors, so each draw is flattened into a vector.

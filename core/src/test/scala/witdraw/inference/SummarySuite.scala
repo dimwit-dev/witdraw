@@ -22,7 +22,7 @@ class SummarySuite extends munit.FunSuite:
   /** A chain whose draws have the given values of mu, and beta = (mu, -mu). */
   def chain(mus: Float*) =
     Chain(mus.map: m =>
-      latent.initWith(Mu := Tensor0(m), Beta := Tensor1(Axis[K]).fromArray(Array(m, -m))) -> ())
+      latent.initWith(Mu := Tensor0(m), Beta := Tensor1(Axis[K]).fromArray(Array(m, -m))) -> (), dimwit.random.Random.Key(0))
 
   lazy val chains = Seq(chain(1f, 2f, 3f, 4f), chain(5f, 6f, 7f, 8f))
 
