@@ -30,11 +30,14 @@ import witdraw.inference.NUTS
   * }
   * }}}
   *
-  * The per-point marginalisation `log_sum_exp_k (log theta_k + N(y_n | mu_k,
-  * sigma_k))` is packaged as [[MixtureLikelihood]], a single distribution over
-  * the length-`N` observation vector, so `y` enters only via `observe(Y := y)`.
-  * Its `logProb` is the summed log-sum-exp; its `sample` draws a component per
-  * point and emits from it.
+  * Stan cannot sample the component of each point, which is discrete, so its
+  * model sums it out by hand, with `log_sum_exp`. Here the model says how the
+  * data arise: each point picks a component `z ~ Categorical(theta)`, and is
+  * drawn from it, `y ~ Normal(mu[z], sigma[z])`, one point per item of the
+  * plate `point`. Summing the components out is a choice of inference, made
+  * outside the model with [[marginalize]]: NUTS then samples the same
+  * marginal posterior of `theta`, `mu` and `sigma` as Stan, and the result of
+  * every draw holds a component for every point, drawn from its posterior.
   *
   * Stan has no explicit prior on `theta`, so it gets the implicit uniform
   * (`Dirichlet(1,...,1)`) prior over the simplex. `sigma ~ lognormal(0, 2)` is
@@ -71,101 +74,48 @@ object Mixture:
     given [T <: Tuple]: SupportOf[LogNormal[T], T, Float32] =
       d => Support.GreaterThan(d.zeros)
 
-  /** log-sum-exp over `axis` of a matrix, reducing it away. */
-  private def logsumexp[L: Label, K: Label](
-      t: Tensor2[L, K, Float32],
-      axis: Axis[L]
-  ): Tensor1[K, Float32] =
-    val m = t.max(axis)
-    (t -! m).exp.sum(axis).log + m
-
-  /** The marginalised mixture likelihood over a length-`n` observation vector.
-    *
-    *   - `logProb(y)` = `sum_n log_sum_exp_k ( log theta_k + N(y_n | mu_k,
-    *     sigma_k) )`.
-    *   - `sample` draws a component `z_n ~ Categorical(theta)` per point and
-    *     emits `y_n ~ Normal(mu[z_n], sigma[z_n])`.
-    *
-    * @param n
-    *   number of points to draw — only used by `sample`; `logProb` reads the
-    *   length off `y`. `K` is read off `mu`.
-    */
-  class MixtureLikelihood(
-      theta: Tensor1[Comp, Float32],
-      mu: Tensor1[Comp, Float32],
-      sigma: Tensor1[Comp, Float32],
-      n: Int
-  ) extends MultivariateDistribution[Data, Float32]:
-
-    private val k = mu.shape(Axis[Comp])
-
-    override def logProb(y: Tensor1[Data, Float32]): Tensor0[LogProb] =
-      val nD = y.shape(Axis[Data])
-
-      // emission log-densities  logEmit[k, n] = normal_lpdf(y[n] | mu[k], sigma[k])
-      val muGrid: Tensor2[Comp, Data, Float32] =
-        stack(Seq.fill(nD)(mu), Axis[Data]).transpose
-      val sigmaGrid: Tensor2[Comp, Data, Float32] =
-        stack(Seq.fill(nD)(sigma), Axis[Data]).transpose
-      val yGrid: Tensor2[Comp, Data, Float32] =
-        stack(Seq.fill(k)(y), Axis[Comp])
-      val logEmit: Tensor2[Comp, Data, Float32] =
-        Normal(muGrid, sigmaGrid).elementWiseLogProb(yGrid).asFloat
-
-      // lps[k, n] = log(theta[k]) + logEmit[k, n]; sum over n of log_sum_exp_k
-      val lps = logEmit +! theta.log
-      LogProb(logsumexp(lps, Axis[Comp]).sum)
-
-    override def sample(key: Key): Tensor1[Data, Float32] =
-      val ys = key.split(n).map { kk =>
-        val (kz, ky) = kk.split2()
-        val z = Categorical(Prob(theta)).sample(kz)
-        Normal(mu.select(Axis[Comp].at(z)), sigma.select(Axis[Comp].at(z)))
-          .sample(ky)
-      }
-      stack(ys, Axis[Data])
-
   // -- the model --------------------------------------------------------
 
-  /** The mixture model: priors on theta, mu and sigma, and the observations
-    * y, with the component of each summed out.
+  /** The mixture model: priors on theta, mu and sigma, and for every point its
+    * component and its value.
     */
   object mixture extends Model:
-    object Theta
-        extends Site[Tensor1[Comp, Float32]] // mixing proportions (simplex)
+    object Theta extends Site[Tensor1[Comp, Float32]] // mixing proportions (simplex)
     object Mu extends Site[Tensor1[Comp, Float32]] // component locations
     object Sigma extends Site[Tensor1[Comp, Float32]] // component scales (> 0)
-    object Y extends Site[Tensor1[Data, Float32]] // observations
 
-    private def samplePriors(k: Int)(using ProbContext): MixtureParams =
+    /** One data point: its component, and its value drawn from it. */
+    object point extends Plate[Data]:
+      object Z extends Site[Tensor0[Int32]] // the component of the point
+      object Y extends Site[Tensor0[Float32]] // the observation
+
+      def apply(theta: Tensor1[Comp, Float32], mu: Tensor1[Comp, Float32], sigma: Tensor1[Comp, Float32])(using
+          ItemContext
+      ) =
+        val z = Z ~ Categorical(Prob(theta))
+        val y = Y ~ Normal(mu.select(Axis[Comp].at(z)), sigma.select(Axis[Comp].at(z)))
+        (z = z, y = y)
+
+    /** The model over `k` components and `n` observations. */
+    def apply(k: Int, n: Int)(using ProbContext) =
       val theta = Theta ~ Dirichlet(Tensor1(Axis[Comp] -> k).fill(1f))
       val mu = Mu ~ Ordered(Normal(0f, 10f), Axis[Comp] -> k)
-      val sigma = Sigma ~ LogNormal(
-        Tensor1(Axis[Comp] -> k).fill(0f),
-        Tensor1(Axis[Comp] -> k).fill(2f)
-      )
-      (theta = theta, mu = mu, sigma = sigma)
-
-    /** The model over `k` components and `n` observations. Forward-sampling draws
-      * a fresh mixture sample; observing `Y` scores the marginal.
-      */
-    def apply(k: Int, n: Int)(using ProbContext) =
-      val p = samplePriors(k)
-      val y = Y ~ MixtureLikelihood(p.theta, p.mu, p.sigma, n)
-      (theta = p.theta, mu = p.mu, sigma = p.sigma, y = y)
+      val sigma = Sigma ~ LogNormal(Tensor1(Axis[Comp] -> k).fill(0f), Tensor1(Axis[Comp] -> k).fill(2f))
+      val points = point.repeat(Axis[Data] -> n)(point(theta, mu, sigma))
+      (theta = theta, mu = mu, sigma = sigma, z = points.z, y = points.y)
 
     /** The model conditioned on an observed sample (`k` = number of components).
       */
     def observed(y: Tensor1[Data, Float32], k: Int)(using ProbContext) =
-      observe(Y := y)(apply(k, y.shape(Axis[Data])))
+      observe(point.Y := y)(apply(k, y.shape(Axis[Data])))
 
-    /** The latent sites of the model observed on `y`. `Latent` reads the
-      * constraints of the Stan model off the distributions: `theta` on the
-      * simplex (Dirichlet), `sigma` positive (LogNormal), `mu` increasing
-      * (Ordered).
+    /** The latent sites of the model observed on `y`, with the component of
+      * every point summed out. `Latent` reads the constraints of the Stan
+      * model off the distributions: `theta` on the simplex (Dirichlet),
+      * `sigma` positive (LogNormal), `mu` increasing (Ordered).
       */
     def latent(y: Tensor1[Data, Float32], k: Int) =
-      Latent.discover(observed(y, k))
+      Latent.discover(marginalize(point.Z)(observed(y, k)))
 
     /** Draw parameters from their priors and simulate `n` points from a
       * `k`-component mixture.
@@ -179,11 +129,16 @@ object Mixture:
         path = r.y
       )
 
-    /** Simulate `n` points for fixed parameters. */
+    /** Simulate `n` points for fixed parameters: their components and
+      * values.
+      */
     def simulate(params: MixtureParams, n: Int)(
         key: Key
-    ): Tensor1[Data, Float32] =
-      MixtureLikelihood(params.theta, params.mu, params.sigma, n).sample(key)
+    ): (z: Tensor1[Data, Int32], y: Tensor1[Data, Float32]) =
+      val k = params.theta.shape(Axis[Comp])
+      val r = ForwardSampler.run(key):
+        observe(Theta := params.theta, Mu := params.mu, Sigma := params.sigma)(apply(k, n))
+      (z = r.z, y = r.y)
 
   // -- runnable example ----------------------------------------------
 
@@ -199,9 +154,9 @@ object Mixture:
       sigma = Tensor1(Axis[Comp] -> 2).fromArray(Array(0.5f, 1.0f))
     )
 
-    val y = mixture.simulate(params, n = 80)(Key(1L))
+    val truth = mixture.simulate(params, n = 80)(Key(1L))
 
-    val posterior = mixture.latent(y, k = 2)
+    val posterior = mixture.latent(truth.y, k = 2)
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val atTruth = posterior.initWith(
@@ -215,15 +170,33 @@ object Mixture:
 
     // The warmup tunes the step size and the mass matrix.
     val (warmupKey, sampleKey) = Key(3L).split2()
+    val t0 = System.nanoTime()
     val adapted = NUTS.adapt(posterior, warmupKey, posterior.init, numSteps = 500)
     println(f"NUTS adapted step size: ${adapted.stepSize}%.3f")
     val chain = adapted.sample(sampleKey, 1000)
     println(
-      f"NUTS divergences: ${chain.numDivergent} / ${chain.size}"
+      f"NUTS divergences: ${chain.numDivergent} / ${chain.size}, ${(System.nanoTime() - t0) / 1e9}%.1f s"
     )
-    // the model's results at all draws, stacked field by field along Draw
-    val samples = chain.samples.stacked
+    // the model's results at all draws: keep them, each one runs the model
+    val draws = chain.samples
+    val samples = draws.stacked
 
     println(s"theta: ${samples.theta.mean(Axis[Draw])}   (true ${params.theta})")
     println(s"mu:    ${samples.mu.mean(Axis[Draw])}   (true ${params.mu})")
     println(s"sigma: ${samples.sigma.mean(Axis[Draw])}   (true ${params.sigma})")
+
+    // every draw holds a component for every point, drawn from its
+    // posterior: how often a point is in a component is the probability
+    val components = draws.map(_.z.toArray)
+    val trueComponents = truth.z.toArray
+    val ys = truth.y.toArray
+    val inFirst = trueComponents.indices.map(i => components.count(_(i) == 0).toFloat / components.size)
+    val mostProbable = inFirst.map(p => if p >= 0.5f then 0 else 1)
+    val agree = mostProbable.zip(trueComponents).count(_ == _)
+    println(s"the most probable component is the true one for $agree of ${ys.length} points")
+    val uncertain = inFirst.indices.filter(i => inFirst(i) > 0.01f && inFirst(i) < 0.99f)
+    if uncertain.isEmpty then println("every point is in one component with probability over 0.99")
+    else
+      println("the points whose component is uncertain:")
+      for i <- uncertain.sortBy(i => math.abs(inFirst(i) - 0.5f)) do
+        println(f"  y = ${ys(i)}%6.2f: component 0 with probability ${inFirst(i)}%.2f (true component ${trueComponents(i)})")
