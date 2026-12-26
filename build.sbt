@@ -55,6 +55,19 @@ lazy val resourcesAtCompileTime =
 
 resolvers += Resolver.defaultLocal
 
+// Tests run many small programs, for which compiling costs more than running: the CPU is faster than
+// the GPU here, and JAX keeps what it compiled for the next run. `JAX_PLATFORMS=cuda sbt core/test`
+// tests on the GPU; `clean` drops the cache.
+lazy val fastJaxInTests =
+  Test / envVars ++= Map(
+    "JAX_PLATFORMS" -> sys.env.getOrElse("JAX_PLATFORMS", "cpu"),
+    "JAX_COMPILATION_CACHE_DIR" -> sys.env.getOrElse(
+      "JAX_COMPILATION_CACHE_DIR",
+      (target.value / "jax-cache").getAbsolutePath
+    ),
+    "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS" -> "0"
+  )
+
 lazy val root = (project in file("."))
   .aggregate(core, plots, examples)
   .settings(
@@ -68,6 +81,7 @@ lazy val root = (project in file("."))
 lazy val core = (project in file("core"))
   .settings(
     refreshSnapshots,
+    fastJaxInTests,
     name := "witdraw-core",
     description := "Typed probabilistic programming for Scala 3, built on DimWit",
     libraryDependencies ++= Seq(

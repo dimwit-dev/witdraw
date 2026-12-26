@@ -102,10 +102,13 @@ class MarginalizeSuite extends munit.FunSuite:
       for z <- 0 to 2; (b, pb) <- Seq((0f, 0.7), (5f, 0.3))
       yield math.log(pb / 3) + logLik(0.2f + z + b)
     val logPrior = Normal(Tensor0(0f), Tensor0(1f)).logProb(Tensor0(0.2f)).asFloat.item
-    assertEqualsDouble(both.modelLogDensity(p).item.toDouble, logPrior + logSumExp(terms), 1e-3)
+    // compiled as a whole, which is quicker than operation by operation
+    assertEqualsDouble(jit(both.modelLogDensity)(p).item.toDouble, logPrior + logSumExp(terms), 1e-3)
 
   test("a forward run draws from the model: the site summed out, then the others given it"):
-    val runs = (0 until 150).map(i => ForwardSampler.run(Random.Key(i))(marginalize(Z)(model)))
+    // compiled once: otherwise every run dispatches each operation on its own
+    val run = jit((k: Random.Key) => ForwardSampler.run(k)(marginalize(Z)(model)))
+    val runs = (0 until 150).map(i => run(Random.Key(i)))
     val counts = runs.groupMapReduce(_.z.item)(_ => 1)(_ + _)
     for z <- 0 to 2 do assertEqualsDouble(counts.getOrElse(z, 0) / 150.0, 1.0 / 3, 0.12, s"z = $z")
     // x is centred on mu + z, so z is close to the mean of x - mu
