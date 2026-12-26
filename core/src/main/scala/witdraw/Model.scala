@@ -1,64 +1,5 @@
 package witdraw
 
-import dimwit.*
-
-/** Where a site or a model is declared, e.g. the body of a model, which
-  * gives it its name. Sites and models are declared with the scope's own inner
-  * traits, `Site` and `Model`, so that their types know the scope they are in.
-  * Outside all models, the scope is [[Scope.Root]].
-  */
-trait Scope:
-
-  /** Axes in front of the declared axes of the sites in this scope, when seen
-    * from outside, e.g. in `:=`. Empty unless the scope adds axes.
-    */
-  type Prefix <: Tuple
-
-  def path: List[String]
-
-  /** The scope this one is declared in, at runtime. */
-  private[witdraw] def parentScope: Option[Scope] = None
-
-  /** A site declared in this scope: `Site[Tensor[T, V]]` is
-    * `ScopedSite[T, V]`.
-    */
-  type Site[Ten <: Tensor[?, ?]] = Ten match
-    case Tensor[t, v] => ScopedSite[t, v]
-
-  /** A site declared in this scope, with values `Tensor[T, V]`. */
-  trait ScopedSite[T <: Tuple, V] extends SiteDef[T, V]:
-
-    /** The tensor type of the site seen from outside: [[Value]] with the
-      * scope's `Prefix` in front.
-      */
-    type All = Tensor[Tuple.Concat[Scope.this.Prefix, T], V]
-
-    /** An observation of this site, to pass to [[observe]]. */
-    // the type of `value` is written out, not as `All`, so that a type error
-    // shows the expected tensor type rather than the alias
-    def :=(value: Tensor[Tuple.Concat[Scope.this.Prefix, T], V]): Observation[Tuple.Concat[Scope.this.Prefix, T], V] =
-      Observation(this.asInstanceOf[SiteDef[Tuple.Concat[Scope.this.Prefix, T], V]], value)
-
-  /** A model declared in this scope, with the same `Prefix`. */
-  trait Model extends ModelBase:
-    type Prefix = Scope.this.Prefix
-    override private[witdraw] def declaredIn: Option[Scope] = Some(Scope.this)
-    // implements the member of Part that makes an object extend Model too
-    private[witdraw] def alsoExtendModel: Scope = Scope.this
-
-  /** A plate declared in this scope: it adds the axis `L`, see [[witdraw.Plate]]. */
-  trait Plate[L] extends PlateBase[L]:
-    type Prefix = Tuple.Concat[Scope.this.Prefix, Tuple1[L]]
-    override private[witdraw] def declaredIn: Option[Scope] = Some(Scope.this)
-
-object Scope:
-  /** The scope outside all models. */
-  object Root extends Scope:
-    type Prefix = EmptyTuple
-    def path = Nil
-
-  given root: Scope = Root
-
 /** A model: it owns its random variables, its sites, and samples them in its
   * `apply`, the joint distribution of its sites given its inputs. An object
   * that is a model always extends `Model`.
@@ -121,6 +62,8 @@ object Scope:
   * needs an explicit name:
   * `new Linear with Model { override def name = s"region$i" }`.
   */
+// the inner trait Scope#Model, in Scope.scala, is what places a model, so
+// that its sites have the types of the place; this is the one outside all models
 type Model = Scope.Root.Model
 
 /** A model written once, as a trait, and used as several models: each object
@@ -134,6 +77,8 @@ trait Part extends ModelBase:
   // implemented only by Model: the compile error for an object that extends
   // a part but not Model names this member
   private[witdraw] def alsoExtendModel: Scope
+  // final, as in RepeatedScope, so that nothing is both, see Scope.AxesOf
+  final override private[witdraw] def repeated: Boolean = false
 
 /** What all models have in common: a name, a path, and a scope for what is
   * declared inside them.
@@ -144,11 +89,16 @@ trait ModelBase(using parent: Scope) extends Scope:
 
   override private[witdraw] def parentScope: Option[Scope] = Some(parent)
 
-  /** The scope whose inner `Model` or `Plate` this model extends, which fixes
-    * its `Prefix`: the scope it is declared in, or [[Scope.Root]] for an
-    * instance of a trait that extends the top-level [[Model]].
+  /** The scope whose inner `Model` this model extends, which fixes its
+    * `Prefix`: the scope it is declared in, or [[Scope.Root]] for an instance
+    * of a trait that extends the top-level [[Model]].
     */
   private[witdraw] def declaredIn: Option[Scope] = None
+
+  /** Whether this is a [[RepeatedScope]]; fixed, and final, in it and in
+    * [[Part]], so that nothing is both.
+    */
+  private[witdraw] def repeated: Boolean = false
 
   /** Sites and models declared in this model's body are inside it. */
   protected given Scope = this

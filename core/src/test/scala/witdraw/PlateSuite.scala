@@ -18,7 +18,7 @@ class PlateSuite extends munit.FunSuite:
     object Mu extends Site[Tensor1[Comp, Float32]]
 
     // the box: one data point
-    object point extends Plate[Data]:
+    object point extends Plate[Data], Model:
       object Z extends Site[Tensor0[Int32]]
       object Y extends Site[Tensor0[Float32]]
 
@@ -99,7 +99,7 @@ class PlateSuite extends munit.FunSuite:
     assert(draws.map(_.z.toArray.toSeq).distinct.size > 1)
 
   test("repeatOver gives each item its own entry of the data"):
-    object line extends Plate[Data]:
+    object line extends Plate[Data], Model:
       object Y extends Site[Tensor0[Float32]]
       def apply(x: Tensor0[Float32])(using ItemContext) = (y = Y ~ Normal(x * Tensor0(2f), Tensor0(0.01f)))
     val x = Tensor1(Axis[Data]).fromArray(Array(1f, 2f, 3f))
@@ -128,7 +128,7 @@ class PlateSuite extends munit.FunSuite:
     object Beta extends Site[Tensor1[Feature, Float32]]
     object Sigma extends Site[Tensor0[Float32]]
 
-    object point extends Plate[Data]:
+    object point extends Plate[Data], Model:
       object Y extends Site[Tensor0[Float32]]
 
       def apply(x: Tensor1[Feature, Float32], alpha: Tensor0[Float32], beta: Tensor1[Feature, Float32], sigma: Tensor0[Float32])(using ItemContext) =
@@ -169,7 +169,7 @@ class PlateSuite extends munit.FunSuite:
 
   object hierarchical extends Model:
     object global extends Linear, Model
-    object group extends Plate[Group]:
+    object group extends Plate[Group], Model:
       object Y extends Site[Tensor0[Float32]]
 
       // the same part in the plate: weights per group
@@ -221,7 +221,7 @@ class PlateSuite extends munit.FunSuite:
 
   object outcomes extends Model:
     object single extends Outcome, Model
-    object perGroup extends Plate[Group]:
+    object perGroup extends Plate[Group], Model:
       object outcome extends Outcome, Model
       def apply(x: Tensor1[Feature, Float32])(using ItemContext) = outcome(x)
     def apply(x: Tensor1[Feature, Float32])(using ProbContext) =
@@ -249,6 +249,33 @@ class PlateSuite extends munit.FunSuite:
     val errors = compileErrors("object lonely extends Linear")
     assert(errors.contains("alsoExtendModel"), errors)
 
+  test("a plate that does not extend Model, or is also a part, does not compile"):
+    val lonely = compileErrors("object lonely extends Plate[Group]")
+    assert(lonely.contains("alsoExtendModel"), lonely)
+    val both = compileErrors("object both extends Plate[Group], Linear, Model")
+    assert(both.contains("repeated"), both)
+
+  // a plate written once, as a trait, and used in two places
+  trait Effects extends Plate[Group]:
+    object Effect extends Site[Tensor0[Float32]]
+    def apply()(using ItemContext) = (effect = Effect ~ Normal(0f, 1f))
+
+  object twoPlaces extends Model:
+    object top extends Effects, Model
+    object region extends Plate[Data], Model:
+      object nested extends Linear, Model
+      def apply(x: Tensor1[Feature, Float32])(using ItemContext) = (w = nested(x).weights)
+    def apply()(using ProbContext) = top.repeat(Axis[Group] -> 3)(top())
+
+  test("a plate can be written as a trait and used like a part"):
+    val (r, tr) = ForwardSampler.run(Random.Key(13))(withTrace(twoPlaces()))
+    assertEquals(r.effect.shape.dimensions, List(3))
+    assertEquals(tr.sites.map(_.name), Seq("twoPlaces.top.Effect"))
+    // types check: the plate's axis, and that of a plate around a part
+    val _: Observation[Tuple1[Group], Float32] = twoPlaces.top.Effect := Tensor1(Axis[Group]).fromArray(Array(1f, 2f, 3f))
+    val _: Observation[(Data, Feature), Float32] =
+      twoPlaces.region.nested.Weights := Tensor(Shape2(Axis[Data] -> 2, Axis[Feature] -> 2)).fill(0f)
+
   // a reusable trait that extends Model: its instances are fixed outside all plates
   trait FixedLinear extends Model:
     object Weights extends Site[Tensor1[Feature, Float32]]
@@ -257,7 +284,7 @@ class PlateSuite extends munit.FunSuite:
 
   test("an instance of a trait that extends Model is an error inside a plate"):
     object misplaced extends Model:
-      object g extends Plate[Group]:
+      object g extends Plate[Group], Model:
         object effect extends FixedLinear
         def apply()(using ItemContext) = (w = effect(Tensor1(Axis[Feature]).fromArray(Array(1f, 2f))))
       def apply()(using ProbContext) = g.repeat(Axis[Group] -> 2)(g())
@@ -267,7 +294,7 @@ class PlateSuite extends munit.FunSuite:
   object Outer extends witdraw.Site[Tensor0[Float32]]
 
   test("a site of the model sampled inside a plate is an error"):
-    object bad extends Plate[Data]:
+    object bad extends Plate[Data], Model:
       def apply()(using ItemContext) = (x = Outer ~ Normal(0f, 1f))
     val e = intercept[Exception](ForwardSampler.run(Random.Key(7))(bad.repeat(Axis[Data] -> 3)(bad())))
     assert(e.getMessage.contains("not declared in the plate"), e.getMessage)
@@ -284,7 +311,7 @@ class PlateSuite extends munit.FunSuite:
     object Mu extends Site[Tensor0[Float32]]
     object Tau extends Site[Tensor0[Float32]]
 
-    object school extends Plate[School]:
+    object school extends Plate[School], Model:
       object Theta extends Site[Tensor0[Float32]]
       object S extends Site[Tensor0[Float32]]
       object Y extends Site[Tensor1[Obs, Float32]]
@@ -368,7 +395,7 @@ class PlateSuite extends munit.FunSuite:
     means.zip(Array(1f, -1.5f, 4f, 0f)).foreach((m, d) => assertEqualsFloat(m, d, 0.6f))
 
   test("a support whose bound differs between items is stacked"):
-    object bounded extends Plate[Data]:
+    object bounded extends Plate[Data], Model:
       object U extends Site[Tensor0[Float32]]
       def apply(hi: Tensor0[Float32])(using ItemContext) = (u = U ~ Uniform(Tensor0(0f), hi))
     val his = Array(1f, 2f, 3f)

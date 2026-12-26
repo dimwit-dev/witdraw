@@ -305,7 +305,18 @@ scope's `Prefix` in front: the axes of the plates around it. A `Part` leaves
 its prefix open, and the `Model` an instance extends, that of the place it is
 declared in, fixes it, so the same part has the right types inside and outside
 plates. `Part` declares a member that only `Model` implements, so an instance
-that forgets `Model` does not compile. Since sites are compared by identity, two instances of
+that forgets `Model` does not compile.
+
+Plates and Markov chains follow the same rule, so `Scope` knows nothing about
+them: `object point extends Plate[Data], Model`. `Plate[L]` and `Markov[L]`
+are `RepeatedScope[L]`s, defined outside `Scope`, which say what the object
+is; `Model` says where it is. `Model`'s `Prefix` is the enclosing scope's
+with the axes the model adds, `Scope.AxesOf[this.type]`: `L` for a repeated
+scope, none otherwise. `AxesOf` matches `Part` first, so an instance that is
+not an object, e.g. `new Linear with Model`, whose type does not rule out
+being repeated, still reduces; a final member that `Part` and
+`RepeatedScope` define differently keeps anything from being both. So a plate,
+too, can be written once as a trait and declared in several places. Since sites are compared by identity, two instances of
 the same model never share a site, and the path only matters for display and
 errors.
 
@@ -330,13 +341,17 @@ File map of `core/src/main/scala/witdraw`:
 | --- | --- |
 | `ProbContext.scala` | `ProbProg`, `ProbContext`, `Handler`, `Query`, `SampleStatement` |
 | `Site.scala` | `Site`, `SiteDef`, `~`, `Observation`, `SiteValues`, `ModelResult` |
-| `Model.scala` | `Scope` with its inner `Site`, `ScopedSite` (`:=`), `Model` and `Plate`; the top-level `Model` and `Part` |
+| `Scope.scala` | `Scope` with its inner `Site`, `ScopedSite` (`:=`) and `Model`, which places a model; `Scope.Root`; `AxesOf` |
+| `Model.scala` | The top-level `Model`, `Part` and `ModelBase`: what a model is |
+| `Markov.scala` | `Markov`, `StepContext`, `NextContext`, `chain`, `prev`: a model repeated step after step, each step seeing the one before |
 | `Interpreters.scala` | `ForwardSampler`, `ModelScorer`, the query `Randomness` |
 | `Observe.scala` | `observe`, the shared `intercept`, the query `Fixed` |
 | `Marginalize.scala` | `marginalize` |
 | `SumOut.scala` | `sumOut`: a site summed out by running its block for every value |
+| `DiscreteValues.scala` | The values of a discrete site, listed from its support at compile time, for summing it out |
 | `Plate.scala` | `Plate`, `ItemContext`, `repeat`, `repeatOver`: a model repeated per item; the query `ItemTransforms` |
-| `Vectorised.scala` | The runner both share: code run vectorised over items or values, its sites sent out one at a time |
+| `SiteBySite.scala` | The runner plates, chains and `sumOut` share: code run for several entries, its sites sent out one at a time; `EntryRun`, the handling of the sites in one run, wrapped by each runner in the context it promises; `Vmapped`, running all entries at once (plates, `sumOut`) |
+| `RepeatedScope.scala` | What plates and Markov chains share: an axis, the check that a site is declared inside, the `Stacked` runner base |
 | `Trace.scala` | `TraceEntry`, `Trace`, `withTrace` |
 | `Support.scala` | `Support`, `SupportOf`, support to bijector |
 | `Bijector.scala` | `Bijector`, `BijectorTo`, the standard bijectors |

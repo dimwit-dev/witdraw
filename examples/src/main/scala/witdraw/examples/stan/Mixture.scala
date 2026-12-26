@@ -85,7 +85,7 @@ object Mixture:
     object Sigma extends Site[Tensor1[Comp, Float32]] // component scales (> 0)
 
     /** One data point: its component, and its value drawn from it. */
-    object point extends Plate[Data]:
+    object point extends Plate[Data], Model:
       object Z extends Site[Tensor0[Int32]] // the component of the point
       object Y extends Site[Tensor0[Float32]] // the observation
 

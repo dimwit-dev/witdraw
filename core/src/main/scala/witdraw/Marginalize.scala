@@ -72,9 +72,9 @@ def marginalize[A](sites: SiteDef[?, ?]*)(model: ProbProg[A])(using outer: ProbC
   result
 
 /** The plate `site` is declared in, directly or in a model inside it. */
-private def plateOf(site: SiteDef[?, ?]): Option[PlateBase[?]] =
+private def plateOf(site: SiteDef[?, ?]): Option[Plate[?]] =
   Iterator
     .iterate(Option(site.scope))(_.flatMap(_.parentScope))
     .takeWhile(_.isDefined)
     .flatten
-    .collectFirst { case p: PlateBase[?] => p }
+    .collectFirst { case p: Plate[?] => p }

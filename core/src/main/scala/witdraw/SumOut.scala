@@ -10,9 +10,6 @@ import me.shadaj.scalapy.py
 import me.shadaj.scalapy.py.SeqConverters
 import scala.collection.mutable
 
-/** The axis along the values of a site summed out. */
-private[witdraw] trait Choice derives Label
-
 /** Runs `block` with the discrete site `z` summed out, as a program
   * transformation: no interpreter needs to know. [[marginalize]] is the way
   * to ask for it; this is how it is done.
@@ -49,7 +46,7 @@ private[witdraw] def sumOut[A](z: SiteDef[?, ?])(block: ProbProg[A])(using outer
   * a block, see [[SumOut.inItem]].
   */
 private final class SumOut[A](z: SiteDef[?, ?], block: ProbContext => A, outer: ProbContext)
-    extends Vectorised[A](outer):
+    extends SiteBySite[A](outer), Vmapped[A]:
 
   /** The values of `z`, along a leading axis, as a pytree. */
   private var zValues: py.Dynamic = py.None.as[py.Dynamic]
@@ -77,7 +74,7 @@ private final class SumOut[A](z: SiteDef[?, ?], block: ProbContext => A, outer: 
             val v = outer.sample(statement.asInstanceOf[SampleStatement[Tuple, Any]])
             known(site) = TensorTree.tensor[Tuple, Any](using site.labels).toPyTree(v).as[py.Dynamic]
           case Right(s) => support = Some(s)
-      zValues = valuesOf(support.get)
+      zValues = DiscreteValues.of(z, support.get)
       val out = sendAll(resultTree = None)
       // the result: if the run draws, e.g. ForwardSampler and so
       // Latent.result, z drawn from its posterior given all sites; else, e.g.
@@ -95,9 +92,9 @@ private final class SumOut[A](z: SiteDef[?, ?], block: ProbContext => A, outer: 
     val tree = TensorTree.tensor[Tuple, Any](using site.labels)
     // what all values of z agree on: take the first
     val value =
-      if u.observed then Some(tree.fromPyTree(Vectorised.first(out.observed)))
+      if u.observed then Some(tree.fromPyTree(SiteBySite.first(out.observed)))
       else None
-    val support = supportFrom(u.support.asInstanceOf[Support[Tuple, Any]], Vectorised.first(out.bounds), tree)
+    val support = SiteBySite.sameKind(u.support.asInstanceOf[Support[Tuple, Any]], SiteBySite.first(out.bounds), tree)
     val v = outer.sample(SampleStatement(site, mixture(site, known.toMap), support, value))
     known(u.site) = tree.toPyTree(v).as[py.Dynamic]
 
@@ -148,7 +145,7 @@ private final class SumOut[A](z: SiteDef[?, ?], block: ProbContext => A, outer: 
     // under jit, every computation is traced, also of fixed numbers such as
     // the bounds of a DiscreteUniform(0, 3): in this run, computations that
     // depend on no traced value are done at once, so such bounds are numbers
-    SumOut.atCompileTime:
+    DiscreteValues.atCompileTime:
       block(
         new Handler(outer) with ItemContext:
           def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] =
@@ -174,60 +171,14 @@ private final class SumOut[A](z: SiteDef[?, ?], block: ProbContext => A, outer: 
       throw IllegalArgumentException(s"Site '${z.name}' is summed out, but the block never samples it.")
     )
 
-  /** The values of `z`, from its support, along a leading axis, as a pytree. */
-  private def valuesOf(support: Support[?, ?]): py.Dynamic =
-    def values[V](t: Tensor1[Choice, V]) = TensorTree.tensor[Tuple1[Choice], V].toPyTree(t).as[py.Dynamic]
-    // the support was computed at compile time, see upToZ: fixed bounds are
-    // numbers, and bounds computed from other sites are traced
-    val listed: Either[Array[Int], Unit] = support match
-      case Support.Integers(lo, hi) =>
-        try Left(Array.range(lo.asInstanceOf[Tensor0[Int32]].item, hi.asInstanceOf[Tensor0[Int32]].item))
-        catch
-          case e: Exception =>
-            throw IllegalArgumentException(
-              s"Site '${z.name}' is summed out, but its values depend on other sites: the bounds of its values " +
-                "must be fixed numbers."
-            )
-      case Support.Booleans() => Right(())
-      case other =>
-        throw IllegalArgumentException(
-          s"Site '${z.name}' is summed out, but its values cannot be listed (support $other)."
-        )
-    listed match
-      case Left(ints) => values(Tensor1(Axis[Choice]).fromArray(ints))
-      case Right(_)   => values(Tensor1(Axis[Choice]).fromArray(Array(false, true)))
-
   private def observedInside(site: SiteDef[?, ?]) =
     IllegalArgumentException(
       s"Site '${site.name}' is marginalized, but its value is fixed inside the marginalize block, e.g. it is " +
         "observed there. Only latent sites can be summed out; to fix its value, observe it outside the block."
     )
 
-  /** The support of a site sent out, from its support for a value of `z`
-    * and its bounds for the first value. Supports without bounds are kept as
-    * they are; other ones are unknown.
-    */
-  private def supportFrom[T <: Tuple, V](
-      support: Support[T, V],
-      bounds: py.Dynamic,
-      tree: TensorTree[Tensor[T, V]]
-  ): Support[T, V] =
-    Vectorised.withBounds(support, bounds, tree).getOrElse:
-      support match
-        case s @ (Support.Simplex() | Support.Ordered() | Support.CorrelationMatrix()) => s
-        case _                                                                        => Support.Unknown()
-
 private[witdraw] object SumOut:
   /** The code of an item, with `z` summed out in it. */
   def inItem[A](z: SiteDef[?, ?])(body: ItemContext ?=> A): ItemContext ?=> A =
     // the contexts of SumOut are ItemContexts
     SumOut(z, c => body(using c.asInstanceOf[ItemContext]), summon[ItemContext]).run()
-
-  /** `body`, with computations that depend on no traced value done at once,
-    * also under jit: JAX's `ensure_compile_time_eval`.
-    */
-  def atCompileTime[A](body: => A): A =
-    val context = Jax.jax.ensure_compile_time_eval()
-    context.__enter__()
-    try body
-    finally context.__exit__(py.None, py.None, py.None)

@@ -45,7 +45,7 @@ object AdmissionEx:
       * department, independently given the mean and covariance; seen from
       * outside, `InterceptSlope` has a value for each, a Tensor2[Dept, AB].
       */
-    object dept extends Plate[Dept]:
+    object dept extends Plate[Dept], Model:
       object InterceptSlope extends Site[Tensor1[AB, Float32]]
 
       def apply(mu: Tensor1[AB, Float32], cov: Tensor2[AB, Prime[AB], Float32])(using ItemContext) =

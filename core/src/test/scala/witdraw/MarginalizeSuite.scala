@@ -173,7 +173,7 @@ class MarginalizeSuite extends munit.FunSuite:
   object mix extends Model:
     object Locs extends Site[Tensor1[Comp, Float32]]
 
-    object point extends Plate[Data]:
+    object point extends Plate[Data], Model:
       object Z extends Site[Tensor0[Int32]]
       object Y extends Site[Tensor0[Float32]]
 

@@ -16,7 +16,7 @@ type WithAxis[L] = [X] =>> X match
   case Tensor[t, v] => Tensor[L *: t, v]
 
 /** The context of the code of one item of a [[Plate]]. It exists only inside
-  * [[PlateBase.repeat]], so that code written for one item, which asks for it,
+  * [[Plate.repeat]], so that code written for one item, which asks for it,
   * cannot run anywhere else.
   */
 @scala.annotation.implicitNotFound(
@@ -36,7 +36,7 @@ trait ItemTransform:
   * a site of the plate in every item. The plate needs to know nothing about
   * them.
   */
-final case class ItemTransforms(plate: PlateBase[?]) extends Query[Seq[ItemTransform]]:
+final case class ItemTransforms(plate: Plate[?]) extends Query[Seq[ItemTransform]]:
   def default = Seq.empty
 
 /** A part of a model that is repeated, once for each item along the axis
@@ -47,7 +47,7 @@ final case class ItemTransforms(plate: PlateBase[?]) extends Query[Seq[ItemTrans
   * for all items at once, vectorised:
   * {{{
   * object mixture extends Model:
-  *   object point extends Plate[Data]:
+  *   object point extends Plate[Data], Model:
   *     object Z extends Site[Tensor0[Int32]]
   *     object Y extends Site[Tensor0[Float32]]
   *     def apply(theta: ..., mu: ..., sigma: ...)(using ItemContext) =
@@ -69,10 +69,11 @@ final case class ItemTransforms(plate: PlateBase[?]) extends Query[Seq[ItemTrans
   * which has its own values for every item, e.g. an instance of a [[Part]]:
   * `object effect extends Linear, Model`.
   */
-type Plate[L] = Scope.Root.Plate[L]
+trait Plate[L] extends RepeatedScope[L]:
+  private given Label[L] = axisLabel
 
-/** What all plates have in common; see [[Plate]]. */
-trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
+  protected def kind: String = "plate"
+  protected def unit: String = "item"
 
   /** `body`, run for `extent.size` items, the results stacked along `L`. */
   def repeat[N <: Tuple, Vs <: Tuple](extent: AxisExtent[L])(
@@ -113,40 +114,6 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
   private def summonLabels[T <: Tuple, V](x: Tensor[L *: T, V])(using Labels[T]): Labels[L *: T] =
     summon[Labels[L *: T]]
 
-  /** Checks that `site` is declared in this plate, or in a model declared in
-    * it, and that the type of every model on the way, which fixes the plates
-    * around it, agrees with where it is declared.
-    */
-  private def checkInside(site: SiteDef[?, ?]): Unit =
-    val plateName = path.mkString(".")
-    def outside = IllegalArgumentException(
-      s"Site '${site.name}' is sampled inside plate '$plateName', but it is not declared in the plate, " +
-        "so it would be sampled once for every item. Sample it outside the plate and pass its value in, " +
-        "or declare it in the plate."
-    )
-    // the scopes from the site's up to, without, this plate
-    val chain = Iterator
-      .iterate(Option(site.scope))(_.flatMap(_.parentScope))
-      .takeWhile(_.exists(_ ne this))
-      .flatten
-      .toVector
-    val last = chain.lastOption.getOrElse(site.scope)
-    val reachesPlate = (site.scope eq this) || last.parentScope.exists(_ eq this)
-    if !reachesPlate then throw outside
-    chain.foreach:
-      case p: PlateBase[?] =>
-        throw UnsupportedOperationException(
-          s"Site '${site.name}' is in plate '${p.path.mkString(".")}', inside plate '$plateName': nested plates are not supported yet."
-        )
-      case m: ModelBase =>
-        if !m.declaredIn.exists(d => m.parentScope.exists(_ eq d)) then
-          throw IllegalArgumentException(
-            s"Model '${m.path.mkString(".")}' is declared in plate '$plateName', but it is an instance of a trait " +
-              "that extends Model, which describes a model outside all plates: its sites would have the wrong " +
-              s"type outside the plate. Make the trait extend Part instead, and write: object ${m.name} extends <the trait>, Model"
-          )
-      case _ => throw outside
-
   /** One call of [[repeat]]: the items' inputs, along a leading axis, and the
     * code of one item.
     *
@@ -166,75 +133,18 @@ trait PlateBase[L](using val axisLabel: Label[L]) extends ModelBase:
       itemCode: py.Dynamic => ItemContext ?=> A,
       outTree: TensorTree[A],
       outer: ProbContext
-  ) extends Vectorised[A](outer):
+  ) extends Stacked[A](extent, outer), Vmapped[A]:
 
     protected def entries: py.Dynamic = items
     protected def perEntry: Boolean = true
-    protected def weighs: Boolean = false
 
     /** The code of an item, with the transformations that the contexts
       * outside ask for wrapped around it, see [[ItemTransforms]].
       */
     private val bodyAt: py.Dynamic => ItemContext ?=> A =
-      val transforms = outer.ask(ItemTransforms(PlateBase.this))
+      val transforms = outer.ask(ItemTransforms(Plate.this))
       item => transforms.foldRight[ItemContext ?=> A](itemCode(item))((t, body) => t(body))
 
     protected def code(item: py.Dynamic)(using ItemContext): A = bodyAt(item)
 
-    protected def own[T <: Tuple, V](statement: SampleStatement[T, V], item: py.Dynamic): Option[Tensor[T, V]] =
-      checkInside(statement.site)
-      None
-
     def run(): py.Dynamic = sendAll(Some(outTree)).result
-
-    /** Sends the site out, all items stacked, with its lifted distribution
-      * and support.
-      */
-    protected def send(u: Unknown, out: Out): Unit =
-      val site = u.site.asInstanceOf[SiteDef[Tuple, Any]]
-      given Labels[Tuple] = site.labels
-      // outside the plate, the site is the same object, with all items stacked
-      val whole = site.asInstanceOf[SiteDef[L *: Tuple, Any]]
-      val tree = TensorTree.tensor[L *: Tuple, Any]
-      val value = if u.observed then Some(tree.fromPyTree(out.observed)) else None
-      val support = liftedSupport(u.support.asInstanceOf[Support[Tuple, Any]], out.bounds)
-      val v = outer.sample(SampleStatement(whole, lifted(site, known.toMap), support, value))
-      known(site) = tree.toPyTree(v).as[py.Dynamic]
-
-    /** The support of a site, all items stacked, from its support in an item
-      * and its bounds in every item, see [[Vectorised.boundsOf]]: the same kind of
-      * support, with stacked bounds, and every item on the simplex for a
-      * simplex. Other supports are unknown, so such a site cannot be latent.
-      */
-    private def liftedSupport[T <: Tuple: Labels, V](
-        support: Support[T, V],
-        bounds: py.Dynamic
-    ): Support[L *: T, V] =
-      val lifted: Support[?, ?] = Vectorised.withBounds(support, bounds, TensorTree.tensor[L *: T, V]).getOrElse:
-        support match
-          case s: Support.Simplex[lx, ?] =>
-            given Label[lx] = s.label
-            Support.Rowwise[L, lx, V](Support.Simplex[lx, V]())
-          case _ => Support.Unknown[L *: T, V]()
-      lifted.asInstanceOf[Support[L *: T, V]]
-
-    /** The distribution of `site`, all items stacked: each item drawn
-      * independently from the site's distribution in that item, given the
-      * values of the sites before it, `before`.
-      */
-    private def lifted[T <: Tuple, V](
-        site: SiteDef[T, V],
-        before: Map[SiteDef[?, ?], py.Dynamic]
-    ): Distribution[L *: T, V] =
-      given Labels[T] = site.labels
-      val whole = TensorTree.tensor[L *: T, V]
-      new Distribution[L *: T, V]:
-        def sample(k: Random.Key): Tensor[L *: T, V] =
-          val keys = TensorTree.tensor[Tuple1[L], Random.Key].toPyTree(k.splitToTensor(extent))
-          whole.fromPyTree(runEntries(before, Target.Draw(site, keys.as[py.Dynamic]))._1.target)
-
-        def logProb(x: Tensor[L *: T, V]): Tensor0[LogProb] =
-          val xs = whole.toPyTree(x).as[py.Dynamic]
-          val perItem = TensorTree.tensor[Tuple1[L], Float32]
-            .fromPyTree(runEntries(before, Target.Score(site, xs))._1.target)
-          LogProb(perItem.sum)
