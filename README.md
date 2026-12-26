@@ -2,12 +2,13 @@
 
 ## Vision
 
-Probabilistic programs that are easy to read, express the statistical story they tell, and remain manageable and correct even when the model becomes complex.
+Probabilistic programs that not only produce results, but understanding of the underlying statistical model.
 
 ## Why
 
-Understanding a statistical model is hard. Expressing the statistical story in code, 
-having the compiler help to check that the quantities are used consistently, and being able to run the same code for prior sampling, predictive checks and inference, all make it easier to understand and maintain a model.
+Understanding a statistical model is hard. Following DimWit's philosophy, we want to be able to write 
+probabilistic programs, which express the concepts clearly and explicitly and are close to the 
+underlying mathematics. 
 
 
 ## How
@@ -42,19 +43,9 @@ object regression extends Model:
     val y = Y ~ Normal.isotropic(mu, sigma)
     (alpha = alpha, beta = beta, sigma = sigma, y = y)
 ```
-
-A likelihood that does not match what `Y` declares, e.g. because the features
-were forgotten, does not compile:
-
-```scala
-val y = Y ~ Normal.isotropic(beta, sigma)
-// error (simplified):
-//        Found:    Tensor[Tuple1[Feature], Float32]
-//        Required: Tensor[Tuple1[Sample], Float32]
-```
-
 The same model answers every question. Which variables are observed is decided
-where the model is used, not where it is defined:
+where the model is used, not where it is defined. Here, `xData` and `yData` are the
+observed features and outcomes, given as tensors:
 
 ```scala
 // a draw of all variables from the joint distribution: (alpha, beta, sigma, y)
@@ -64,20 +55,15 @@ val draw = ForwardSampler.run(Key(0))(regression(xData))
 // sites (alpha, beta, sigma), and NUTS draws from their posterior
 val latent = Latent.discover:
   observe(regression.Y := yData)(regression(xData))
-val chain = NUTS.adapt(latent, Key(1), latent.init).sample(Key(2), 2000)
 
+val chain = NUTS.adapt(latent, Key(1), latent.init).sample(Key(2), 2000)
 chain.samples.map(_.sigma).stacked   // posterior draws of sigma, a Tensor1[Draw, Float32]
-println(summary(Seq(chain))(s => (alpha = s.alpha, beta = s.beta, sigma = s.sigma)))
 ```
 
 The [quickstart](docs/quickstart.md) develops this example step by step, and
 explains how each step corresponds to the mathematics: drawing from the joint
 distribution, conditioning, inference, posterior predictive checks, and
-building models from parts.
-
-More examples, including ports of models from
-[Statistical Rethinking](https://xcelab.net/rm/) and the Stan user guide, are
-in [examples/](examples/src/main/scala/witdraw/examples).
+composing models.
 
 ## Using WitDraw as a Library
 
@@ -94,7 +80,7 @@ the dependency to your `build.sbt`:
 
 ```scala
 resolvers += "Central Portal Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/"
-libraryDependencies += "ch.contrafactus" %% "witdraw-core" % "0.1-SNAPSHOT"
+libraryDependencies += "ch.contrafactus" %% "witdraw-core" % "0.2-SNAPSHOT"
 ```
 
 ### Python setup
@@ -117,11 +103,6 @@ Then call `dimwit.initialize()` at the start of your program. See the
 [DimWit README](https://github.com/dimwit-dev/dimwit) for details on configuring
 the Python environment manually.
 
-### Running the examples
-
-```bash
-sbt examples/run   # pick an example from the list
-```
 
 ## Status
 

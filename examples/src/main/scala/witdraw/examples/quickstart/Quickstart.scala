@@ -20,8 +20,8 @@ object Quickstart:
   trait Sample derives Label
 
   /** The joint distribution p(alpha, beta, sigma, y | x): the model's random
-    * variables, one site each, and its `apply`, with one `~` statement per
-    * line of the model, the one for `Y` covering all samples at once.
+    * variables, one site each, and its `apply`, with one `~` statement per line
+    * of the model, the one for `Y` covering all samples at once.
     */
   object regression extends Model:
     object Alpha extends Site[Tensor0[Float32]] // intercept
@@ -106,7 +106,11 @@ object Quickstart:
     // Conditioning on the data: theta => log p(theta, y_obs | x), the log
     // posterior up to a constant.
 
-    def logJoint(alpha: Float, beta: Array[Float], sigma: Float): Float =
+    def logJoint(
+        alpha: Float,
+        beta: Array[Float],
+        sigma: Float
+    ): Tensor0[Float32] =
       ModelScorer
         .run:
           observe(
@@ -116,13 +120,12 @@ object Quickstart:
             Sigma := Tensor0(sigma)
           ):
             regression(xData)
-        .item
 
     println(
-      f"log p(theta, y_obs | x) at the true parameters: ${logJoint(0.5f, Array(-1.5f, 2.0f), 0.8f)}%.2f"
+      f"log p(theta, y_obs | x) at the true parameters: ${logJoint(0.5f, Array(-1.5f, 2.0f), 0.8f)}"
     )
     println(
-      f"log p(theta, y_obs | x) at alpha = 0, beta = 0, sigma = 1: ${logJoint(0f, Array(0f, 0f), 1f)}%.2f"
+      f"log p(theta, y_obs | x) at alpha = 0, beta = 0, sigma = 1: ${logJoint(0f, Array(0f, 0f), 1f)}"
     )
 
     // Latent finds the parameters of this function: the sites not observed.
@@ -191,9 +194,8 @@ object Quickstart:
 
     // posterior predictive check with T(y) = sd(y)
     val replicatedSd = replicated.stacked.y.std(Axis[Sample])
-    val observedSd = yData.std.item
-    val pValue =
-      (replicatedSd > Tensor.like(replicatedSd).fill(observedSd)).asFloat32.mean.item
+    val observedSd = yData.std
+    val pValue = (replicatedSd >! observedSd).asFloat32.mean
     println(
-      f"sd of the data: $observedSd%.3f, posterior predictive p-value: $pValue%.2f"
+      f"sd of the data: $observedSd, posterior predictive p-value: $pValue"
     )
