@@ -21,16 +21,18 @@ def observe[A](observations: Observation[?, ?]*)(model: ProbProg[A])(using
 ): A =
   intercept("observed", "observe", observations.map(o => o.site -> o.value))(
     [T <: Tuple, V] =>
-      (statement: SampleStatement[T, V], value: Tensor[?, ?]) =>
+      (statement: SampleStatement[T, V], value: Tensor[?, ?], outer: ProbContext) =>
         if statement.value.isDefined then
           throw IllegalArgumentException(
             s"Site '${statement.site.name}' is observed twice, by nested observe blocks."
           )
-        statement.copy(value = Some(value.asInstanceOf[Tensor[T, V]]))
+        outer.sample(statement.copy(value = Some(value.asInstanceOf[Tensor[T, V]])))
   )(model)
 
-/** Runs `model`, and changes the statement of each site in `sites` with
-  * `change`, which fixes its value, e.g. to observe it, before passing it on.
+/** Runs `model`, and answers the statement of each site in `sites` with
+  * `answer`, which gives the site's value: it may change the statement and pass
+  * it on to the context outside, e.g. to observe the site, or not pass it on.
+  * All other statements are passed on as they are.
   * `what` and `handler` name the change and the handler in errors: it is an
   * error to give a site twice, to give a site the model never samples, or to run a model that
   * samples a site more than once.
@@ -40,7 +42,7 @@ private[witdraw] def intercept[A, X](
     handler: String,
     sites: Seq[(SiteDef[?, ?], X)]
 )(
-    change: [T <: Tuple, V] => (SampleStatement[T, V], X) => SampleStatement[T, V]
+    answer: [T <: Tuple, V] => (SampleStatement[T, V], X, ProbContext) => Tensor[T, V]
 )(model: ProbProg[A])(using outer: ProbContext): A =
   for (site, xs) <- sites.groupBy(_._1) if xs.size > 1 do
     throw IllegalArgumentException(
@@ -58,7 +60,7 @@ private[witdraw] def intercept[A, X](
         if !sampled.add(site) then throw sampledTwice(site)
         bySite.get(site) match
           case None    => outer.sample(statement)
-          case Some(x) => outer.sample(change[T, V](statement, x))
+          case Some(x) => answer[T, V](statement, x, outer)
   )
 
   for site <- bySite.keys if !sampled.contains(site) do

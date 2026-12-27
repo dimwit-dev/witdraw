@@ -115,7 +115,7 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
       val tree = TensorTree.tensor[L *: Tuple, Any]
       val value = if u.observed then Some(tree.fromPyTree(out.observed)) else None
       val support = liftedSupport(u.support.asInstanceOf[Support[Tuple, Any]], out.bounds)
-      val v = outer.sample(SampleStatement(whole, lifted(site, known.toMap), support, value))
+      val v = outer.sample(SampleStatement(whole, lifted(site, known.toMap, u.reordered), support, value))
       known(site) = tree.toPyTree(v).as[py.Dynamic]
 
     /** The support of a site, all repetitions stacked, from its support in one repetition
@@ -137,15 +137,17 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
 
     /** The distribution of `site`, all repetitions stacked: each repetition
       * drawn from the site's distribution in it, given the
-      * values of the sites before it, `before`.
+      * values of the sites before it, `before`. It is `reordered` if the
+      * site's distribution is, see [[MaybeReordered]].
       */
     private def lifted[T <: Tuple, V](
         site: SiteDef[T, V],
-        before: Map[SiteDef[?, ?], py.Dynamic]
+        before: Map[SiteDef[?, ?], py.Dynamic],
+        reordered: Boolean
     ): Distribution[L *: T, V] =
       given Labels[T] = site.labels
       val whole = TensorTree.tensor[L *: T, V]
-      new PerEntry[L, T, V](RepeatedScope.this):
+      new PerEntry[L, T, V](RepeatedScope.this, reordered):
         def sample(k: Random.Key): Tensor[L *: T, V] =
           val keys = TensorTree.tensor[Tuple1[L], Random.Key].toPyTree(k.splitToTensor(extent))
           whole.fromPyTree(runEntries(before, Target.Draw(site, keys.as[py.Dynamic]))._1.target)
@@ -162,8 +164,15 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
   * @param owner
   *   the scope whose repetitions these are; if it is inside another one, the
   *   distribution that arrives outside is that of the outer scope
+  * @param reordered
+  *   see [[MaybeReordered]]
   */
-private[witdraw] abstract class PerEntry[L: Label, T <: Tuple, V](val owner: RepeatedScope[?])(using Labels[L *: T]) extends Distribution[L *: T, V]:
+private[witdraw] abstract class PerEntry[L: Label, T <: Tuple, V](
+    val owner: RepeatedScope[?],
+    val reordered: Boolean
+)(using Labels[L *: T])
+    extends Distribution[L *: T, V],
+      MaybeReordered:
   /** The log-density of each repetition; [[logProb]] is their sum. */
   def logProbs(x: Tensor[L *: T, V]): Tensor1[L, Float32]
   final def logProb(x: Tensor[L *: T, V]): Tensor0[LogProb] = LogProb(logProbs(x).sum)

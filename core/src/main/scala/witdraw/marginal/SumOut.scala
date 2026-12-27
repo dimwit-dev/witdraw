@@ -172,7 +172,8 @@ private[marginal] final class SumOut(z: SiteDef[?, ?], block: ProbProg[Any], out
     )
 
   /** A distribution of `site`, from its draws and its log-density, which is
-    * that of each item, if the site is in the plate.
+    * that of each item, if the site is in the plate. It is not the one the
+    * model gives the site: `z` is summed out, or drawn given its effects.
     */
   private def distribution(site: SiteDef[Tuple, Any])(
       draw: Random.Key => py.Dynamic,
@@ -183,14 +184,15 @@ private[marginal] final class SumOut(z: SiteDef[?, ?], block: ProbProg[Any], out
       type InPlate = Any *: Tuple
       given Label[Any] = plate.get.axisLabel.asInstanceOf[Label[Any]]
       given Labels[InPlate] = site.labels.asInstanceOf[Labels[InPlate]]
-      val d = new PerEntry[Any, Tuple, Any](plate.get):
+      val d = new PerEntry[Any, Tuple, Any](plate.get, reordered = true):
         def sample(key: Random.Key): Tensor[InPlate, Any] = tree.fromPyTree(draw(key)).asInstanceOf[Tensor[InPlate, Any]]
         def logProbs(x: Tensor[InPlate, Any]): Tensor1[Any, Float32] =
           TensorTree.tensor[Tuple1[Any], Float32].fromPyTree(logP(x.asInstanceOf[Tensor[Tuple, Any]]))
       d.asInstanceOf[Distribution[Tuple, Any]]
     else
       given Labels[Tuple] = site.labels
-      new Distribution[Tuple, Any]:
+      new Distribution[Tuple, Any] with MaybeReordered:
+        def reordered: Boolean = true
         def sample(key: Random.Key): Tensor[Tuple, Any] = tree.fromPyTree(draw(key))
         def logProb(x: Tensor[Tuple, Any]): Tensor0[LogProb] =
           LogProb(TensorTree.tensor[EmptyTuple, Float32].fromPyTree(logP(x)))

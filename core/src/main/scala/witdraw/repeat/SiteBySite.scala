@@ -58,9 +58,10 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
   protected val known = mutable.LinkedHashMap.empty[SiteDef[?, ?], py.Dynamic]
 
   /** The first site that a run samples without a value, its support in an
-    * entry, and whether its value is fixed, e.g. observed, in the code.
+    * entry, whether its value is fixed, e.g. observed, in the code, and whether
+    * its distribution is a reordered one, see [[MaybeReordered]].
     */
-  protected case class Unknown(site: SiteDef[?, ?], support: Support[?, ?], observed: Boolean)
+  protected case class Unknown(site: SiteDef[?, ?], support: Support[?, ?], observed: Boolean, reordered: Boolean)
 
   /** What a run gives, along the leading axis. */
   protected final class Out(raw: py.Dynamic):
@@ -200,7 +201,14 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
                 foundUnknown = true
                 bounds = SiteBySite.boundsOf(statement.support, tree)
                 observedValue = statement.value.map(tree.toPyTree).getOrElse(py.None)
-                onUnknown(Unknown(site, statement.support, statement.value.isDefined))
+                onUnknown(
+                  Unknown(
+                    site,
+                    statement.support,
+                    observed = statement.value.isDefined,
+                    reordered = MaybeReordered.isReordered(statement.distribution)
+                  )
+                )
               statement.value.getOrElse(statement.distribution.sample(Random.Key(0)))
 
     /** What the run gives, see [[Out]], with `result`, the code's result as a

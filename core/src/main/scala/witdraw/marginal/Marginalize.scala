@@ -31,6 +31,8 @@ import dimwit.tensortree.TensorTree
   * contain plates and chains whose sites depend on it, but a site inside
   * these cannot be summed out yet.
   *
+  * To [[intervene]] on a site, do so inside: `marginalize(Z)(intervene(X := x)(model))`.
+  *
   * It is an error to give a site twice, a site the model never samples, a site
   * that has a value, e.g. an observed one, or a site of a plate that a site
   * outside the plate depends on.
@@ -57,7 +59,8 @@ def marginalize(sites: SiteDef[?, ?]*)(model: ProbProg[Any])(using ProbContext):
   * given only the sites before it: in `model`, `z` comes before the data `x`,
   * and would be drawn without regard to them.
   *
-  * The sites must be such that [[marginalize]] can sum them out.
+  * The sites must be such that [[marginalize]] can sum them out. As there, any
+  * [[intervene]] goes inside.
   */
 def sampleLast[A](sites: SiteDef[?, ?]*)(model: ProbProg[A])(using ProbContext): A =
   checkDistinct("sampleLast", sites)

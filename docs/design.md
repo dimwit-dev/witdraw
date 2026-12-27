@@ -119,8 +119,8 @@ This is what keeps the core of the system simple.
 ## Handlers
 
 Handlers are used to modify the behavior of a probabilistic program. They can intercept and change the sample statements, or add additional functionality such as tracing.
-Two examples are the `observe` handler, which sets the value of a site, and the `withTrace` handler, which records the execution of the program. The `observe` handler manipulates the 
-`SampleStatement` by setting its value. The `withTrace` in contrast, 
+Examples are the `observe` handler, which sets the value of a site, the `intervene` handler, which corresponds to the do operator in causal inference, and the `withTrace` handler, which records the execution of the program. The `observe` handler manipulates the 
+`SampleStatement` by setting its value, while `intervene` removes the statement and uses the given value instead. The `withTrace` in contrast, 
 changes the program such that it returns the tracing result as an additional value. 
 
 The result of applying a handler to a probabilistic program is therefore another, modified 
