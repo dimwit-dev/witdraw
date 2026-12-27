@@ -184,7 +184,7 @@ object Quickstart:
     // fixing the parameters to each posterior draw and running forwards.
 
     val replicated =
-      ForwardSampler.sample(replicateKey, nutsChain): s =>
+      ForwardSampler.sample(replicateKey, nutsChain.samples): s =>
         observe(
           Alpha := s.alpha,
           Beta := s.beta,

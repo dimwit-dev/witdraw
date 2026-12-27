@@ -17,11 +17,7 @@ import me.shadaj.scalapy.py
   * can be written once, as a trait, and used in several places. It is never a
   * part as well.
   */
-trait RepeatedScope[L](using val axisLabel: Label[L]) extends ModelBase:
-  // implemented only by Model, as for Part: the compile error for an object
-  // that extends this but not Model names this member
-  private[witdraw] def alsoExtendModel: Scope
-  final override private[witdraw] def repeated: Boolean = true
+trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
 
   /** What the scope is called in errors, e.g. "plate". */
   protected def kind: String

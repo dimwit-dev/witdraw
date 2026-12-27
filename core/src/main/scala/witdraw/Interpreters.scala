@@ -3,9 +3,6 @@ package witdraw
 import dimwit.*
 import dimwit.random.Random
 import dimwit.tensortree.TensorTree
-import me.shadaj.scalapy.py
-import me.shadaj.scalapy.py.SeqConverters
-import witdraw.inference.Chain
 
 /** Whether the run draws values, and if so the key for `site` to draw
   * something that is not a site with, e.g. the value of a site summed out,
@@ -52,33 +49,40 @@ object ForwardSampler:
     * val priorPredictive = ForwardSampler.sample(key, 1000)(model(x))
     * priorPredictive.map(_.y).stacked    // Tensor2[Draw, Sample, Float32]
     * }}}
-    * The runs are one vectorised run of the model, so it must not read the
+    * The run is compiled once, for all keys, so the model must not read the
     * values it draws on the host, e.g. with `.item`; such a model can be run
     * with [[run]], once per key.
     */
   def sample[A](key: Random.Key, n: Int)(model: ProbProg[A])(using TensorTree[A]): Seq[A] =
-    Stacking.vmap(Stacking.keys(key, n), n)((k: Tensor0[Random.Key]) => run(k.item)(model))
+    require(n > 0, s"the number of draws must be positive, but is $n")
+    each(key.split(n))(run(_)(model))
 
-  /** One run of a model for each draw of `chain`, each with its own key, split
-    * from `key`. `model` gets the model's result at the draw, as in
-    * `chain.samples`, e.g. draws from the posterior predictive distribution,
-    * with the parameters fixed to each draw of the posterior:
+  /** One run of a model for each of `draws`, each with its own key, split
+    * from `key`. `model` gets the draw, e.g. a posterior sample, to fix the
+    * parameters to, for draws from the posterior predictive distribution:
     * {{{
-    * ForwardSampler.sample(key, chain): s =>
+    * ForwardSampler.sample(key, chain.samples): s =>
     *   observe(Alpha := s.alpha, Sigma := s.sigma):
     *     model(x)
     * }}}
-    * As for [[sample]], the runs are one vectorised run.
+    * As for `n` runs, the run is compiled once.
     */
-  def sample[P, R, A](key: Random.Key, chain: Chain[P, ?])(using
-      result: ModelResult[P, R],
-      positionTree: TensorTree[P]
-  )(model: R => ProbProg[A])(using TensorTree[A]): Seq[A] =
-    val n = chain.size
-    val stacked = py.Dynamic.global.tuple(Seq(Stacking.keys(key, n), Stacking.stack(chain.positions)).toPythonCopy)
-    Stacking.vmap(stacked, n): (e: (Tensor0[Random.Key], P)) =>
-      val (runKey, resultKey) = e._1.item.split2()
-      run(runKey)(model(result.result(e._2, resultKey)))
+  def sample[R, A](key: Random.Key, draws: Seq[R])(model: R => ProbProg[A])(using
+      TensorTree[R],
+      TensorTree[A]
+  ): Seq[A] =
+    require(draws.nonEmpty, "there are no draws to run the model for")
+    each(key.split(draws.size).zip(draws))((k, draw) => run(k)(model(draw)))
+
+  /** `f` at each of `xs`, compiled once. The first is computed without
+    * compiling, as in [[Latent.discover]]: it initialises the objects that the
+    * model uses. Initialised inside the compiled run, their constants, e.g. a
+    * `val` of a model, would be unusable outside it.
+    */
+  private def each[X: TensorTree, A: TensorTree](xs: Seq[X])(f: X => A): Seq[A] =
+    val first = f(xs.head)
+    lazy val compiled = jit(f)
+    first +: xs.tail.map(compiled(_))
 
 /** Computes the log-density of a model in which every site has a value, e.g.
   * the unnormalised log posterior of a model observed on data, with the

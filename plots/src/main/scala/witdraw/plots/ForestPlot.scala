@@ -7,8 +7,8 @@ import dimwit.tensor.Labels
 
 import dimwit.tensortree.{TensorTree, TreeOf}
 
-import witdraw.{AxisNames, FieldNames, ModelResult}
-import witdraw.inference.Draws
+import witdraw.{AxisNames, FieldNames}
+import witdraw.inference.{Draws, ModelResult}
 
 /** Forest plots of MCMC chains, in the style of ArviZ's `plot_forest`: one row
   * per element of each quantity, with a point estimate and nested credible

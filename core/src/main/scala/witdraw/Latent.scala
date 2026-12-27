@@ -3,6 +3,7 @@ package witdraw
 import dimwit.*
 import dimwit.random.Random
 import dimwit.tensortree.{TensorTree, TreeOf}
+import witdraw.inference.ModelResult
 
 /** The axis of [[Latent.Params]]: the unconstrained values of all latent sites,
   * one after the other.

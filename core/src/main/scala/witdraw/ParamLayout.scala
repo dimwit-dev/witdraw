@@ -3,6 +3,7 @@ package witdraw
 import dimwit.*
 import dimwit.random.Random
 import dimwit.tensortree.TensorTree
+import witdraw.inference.BijectorTo
 
 /** Values for the latent sites of a model, unconstrained, in one vector. */
 private[witdraw] type Flat = Tensor1[LatentDim, Float32]
@@ -136,8 +137,8 @@ private[witdraw] object ParamLayout:
       entry: TraceEntry[T, Float32]
   ): BijectorTo[T, Float32] =
     val name = entry.site.name
-    Support
-      .bijectorFor(entry.support)(using entry.site.labels)
+    BijectorTo
+      .forSupport(entry.support)(using entry.site.labels)
       .getOrElse:
         val distribution = entry.distribution.getClass.getSimpleName
         entry.support match
@@ -184,8 +185,8 @@ private[witdraw] object ParamLayout:
     /** The bijector for a statement of this site with the given support. */
     def bijectorFor(support: Support[?, ?]): BijectorTo[T, Float32] =
       val s = support.asInstanceOf[Support[T, Float32]]
-      Support
-        .bijectorFor(s)(using site.labels)
+      BijectorTo
+        .forSupport(s)(using site.labels)
         .getOrElse(
           throw IllegalStateException(
             s"No bijector for the support $s of '${site.name}'."

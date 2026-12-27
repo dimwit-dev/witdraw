@@ -34,7 +34,7 @@ class LKJSuite extends munit.FunSuite:
     val R = Array(Array(1f, 0.2f, -0.3f), Array(0.2f, 1f, 0.4f), Array(-0.3f, 0.4f, 1f))
     assertEqualsFloat(logProbAt(1f, R), math.log(2 / (math.Pi * math.Pi)).toFloat, 1e-4f)
 
-  test("NUTS samples LKJ through Bijector.correlationMatrix"):
+  test("NUTS samples LKJ through Bijectors.correlationMatrix"):
     // the marginal of each correlation r is (r + 1)/2 ~ Beta(a, a), with
     // a = η - 1 + d/2, so E[r] = 0 and Var[r] = 1 / (2a + 1)
     object Corr extends Site[Tensor2[D, Prime[D], Float32]]

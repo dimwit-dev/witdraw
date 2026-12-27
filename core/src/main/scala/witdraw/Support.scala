@@ -5,12 +5,13 @@ import dimwit.stats.*
 import dimwit.tensor.Labels
 
 /** The values a distribution can take. [[SupportOf]] gives the support of a
-  * distribution, and [[Latent]] samples a latent site through the
-  * [[Bijector]] of its support, e.g. on the log scale for [[GreaterThan]].
+  * distribution. It is a fact about the model; what inference makes of it,
+  * e.g. sampling on the log scale for [[GreaterThan]], is up to inference,
+  * see [[witdraw.inference.Bijectors]].
   */
 enum Support[T <: Tuple, V]:
 
-  /** Any value: no change of variables. */
+  /** Any value. */
   case Real[T <: Tuple, V]() extends Support[T, V]
 
   /** Values greater than `lo`, element-wise. */
@@ -45,7 +46,7 @@ enum Support[T <: Tuple, V]:
   ) extends Support[(R, L), V]
 
   /** A support that brings its own bijector, from unconstrained values
-    * `Tensor[TZ, VZ]` to its values, for a support witdraw does not know,
+    * `Tensor[TZ, VZ]` to its values, for a support witdraw does not know.
     * @param description
     *   for error messages
     */
@@ -75,59 +76,6 @@ enum Support[T <: Tuple, V]:
     * passed around as a plain `Distribution`. Such a site cannot be latent.
     */
   case Unknown[T <: Tuple, V]() extends Support[T, V]
-
-object Support:
-
-  /** The axis of the unconstrained values of the default bijectors that change
-    * the shape (simplex, correlation matrix). Users never see it: [[Latent]]
-    * flattens all unconstrained values into one vector.
-    */
-  private[witdraw] trait Unconstrained derives Label
-
-  /** The change of variables for continuous values in the support `s`, or
-    * `None` for an unknown or discrete support, or a [[Rowwise]] support with
-    * rows that have no bijector.
-    */
-  private[witdraw] def bijectorFor[T <: Tuple: Labels](
-      s: Support[T, Float32]
-  ): Option[BijectorTo[T, Float32]] =
-    s match
-      case Real()           => Some(BijectorTo.identity)
-      case GreaterThan(lo)  => Some(BijectorTo(Bijector.lowerBound(lo)))
-      case Interval(lo, hi) => Some(BijectorTo(Bijector.interval(lo, hi)))
-      case c: Custom[T, Float32, tz, vz] @unchecked =>
-        given Labels[tz] = c.zLabels
-        Some(BijectorTo(c.bijector))
-      case r: Rowwise[rr, l, Float32] @unchecked =>
-        given Label[rr] = r.rowLabel
-        given Label[l] = r.label
-        rowwiseBijectorTo[rr, l](r.row)
-      case s: Simplex[l, Float32] @unchecked =>
-        given Label[l] = s.label
-        Some(BijectorTo(Bijector.simplexStickBreaking[Unconstrained, l]))
-      case s: Ordered[l, Float32] @unchecked =>
-        given Label[l] = s.label
-        Some(BijectorTo(Bijector.ordered[l]))
-      case s: CorrelationMatrix[l, Float32] @unchecked =>
-        given Label[l] = s.label
-        Some(BijectorTo(Bijector.correlationMatrix[Unconstrained, l]))
-      case Integers(_, _) | Discrete() | Unknown() => None
-
-  /** A bijector per row, for a [[Rowwise]] support. */
-  private def rowwiseBijectorTo[R: Label, L: Label](
-      row: Support[Tuple1[L], Float32]
-  ): Option[BijectorTo[(R, L), Float32]] =
-    def rowwise[LZ: Label](
-        b: Bijector[Tensor1[LZ, Float32], Tensor1[L, Float32]]
-    ): BijectorTo[(R, L), Float32] =
-      BijectorTo(Bijector.rowwise[R, LZ, L](b))
-    row match
-      case Real()           => Some(rowwise[L](Bijector.identity))
-      case GreaterThan(lo)  => Some(rowwise[L](Bijector.lowerBound(lo)))
-      case Interval(lo, hi) => Some(rowwise[L](Bijector.interval(lo, hi)))
-      case Simplex()        =>
-        Some(rowwise(Bijector.simplexStickBreaking[Unconstrained, L]))
-      case _ => None
 
 /** The support of the distributions of class `Dist`, whose values are
   * `Tensor[T, V]`. `site ~ dist` looks it up for the static type of `dist`.

@@ -2,6 +2,7 @@ package witdraw
 
 import dimwit.*
 import dimwit.stats.*
+import witdraw.inference.{BijectorTo, Bijectors}
 import dimwit.tensortree.TensorTree
 import witdraw.distributions.{LKJ, Ordered}
 
@@ -57,7 +58,7 @@ class Increasing(k: Int) extends Distribution[Tuple1[K], Float32]:
 
 object Increasing:
   given SupportOf[Increasing, Tuple1[K], Float32] =
-    _ => Support.Custom("increasing", Bijector.ordered[K])
+    _ => Support.Custom("increasing", Bijectors.ordered[K])
 
 class SupportSuite extends munit.FunSuite:
 
@@ -216,7 +217,7 @@ class SupportSuite extends munit.FunSuite:
     assertEquals(numParams(latent)(latent.init), 4)
     // the log-Jacobian is the sum of the rows' log-Jacobians
     val p = latent.init
-    val row = Bijector.simplexStickBreaking[Support.Unconstrained, Col]
+    val row = Bijectors.simplexStickBreaking[BijectorTo.Unconstrained, Col]
     val rowsLogDet = (0 until 2)
       .map(i => row.logDetJac(row.inverse(latent.result(p).select(Axis[Row].at(i)))))
       .reduce(_ + _)

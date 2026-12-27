@@ -43,8 +43,8 @@ trait Scope:
   /** A model declared in this scope; what a model is, see [[witdraw.Model]],
     * the one outside all models, in Model.scala. Its `Prefix` is this scope's, with the
     * axes the model adds itself, if any, see [[Scope.AxesOf]]: none for an
-    * ordinary model or a [[Part]], the axis `L` for a [[RepeatedScope]], e.g.
-    * a [[witdraw.Plate]].
+    * ordinary model or a [[Part]], the axis `L` for one that
+    * [[AddsAxis]].
     */
   trait Model extends ModelBase:
     type Prefix = Tuple.Concat[Scope.this.Prefix, Scope.AxesOf[this.type]]
@@ -61,12 +61,11 @@ object Scope:
   given root: Scope = Root
 
   /** The axes a model of type `M` adds in front of the sites declared in it:
-    * the axis `L` for a [[RepeatedScope]], e.g. a [[witdraw.Plate]], none for
-    * any other model. A [[Part]] is matched first, so that an instance that
-    * is not an object, e.g. `new Linear with Model`, whose type does not rule
-    * out that it is also repeated, still adds none: a part is never repeated.
+    * the axis `L` if it [[AddsAxis]], none for any other model.
+    * A [[Part]] is matched first, so that an instance that is not an object,
+    * e.g. `new Linear with Model`, whose type does not rule out that it also adds an axis, still adds none: a part never does.
     */
   type AxesOf[M] = M match
     case Part => EmptyTuple
-    case RepeatedScope[l] => Tuple1[l]
+    case AddsAxis[l] => Tuple1[l]
     case _ => EmptyTuple

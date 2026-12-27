@@ -4,6 +4,7 @@ import dimwit.*
 import dimwit.autodiff.Autodiff
 import dimwit.linalg.LinearAlgebra.det
 import dimwit.stats.*
+import witdraw.inference.Bijectors
 
 class BijectorSuite extends munit.FunSuite:
 
@@ -44,19 +45,19 @@ class BijectorSuite extends munit.FunSuite:
       def logDetJac(z: Tensor1[A, Float32]) = b.logDetJac(z)
 
   test("exp"):
-    check(onC(Bijector.exp[Tuple1[A]]), n = 4)
+    check(onC(Bijectors.exp[Tuple1[A]]), n = 4)
 
   test("interval"):
     val lo = Tensor1(Axis[A] -> 4).fill(-1f)
     val hi = Tensor1(Axis[A] -> 4).fill(2f)
-    check(onC(Bijector.interval(lo, hi)), n = 4)
+    check(onC(Bijectors.interval(lo, hi)), n = 4)
 
   test("ordered"):
-    check(onC(Bijector.ordered[A]), n = 4)
+    check(onC(Bijectors.ordered[A]), n = 4)
 
   test("correlationMatrix, on the entries below the diagonal"):
     trait L derives Label
-    val b = Bijector.correlationMatrix[A, L]
+    val b = Bijectors.correlationMatrix[A, L]
     for d <- Seq(2, 3, 4) do
       def below(x: Tensor2[L, Prime[L], Float32]): Tensor1[C, Float32] =
         stack(
@@ -83,7 +84,7 @@ class BijectorSuite extends munit.FunSuite:
   test("simplexStickBreaking, on the first k-1 coordinates of the simplex"):
     for k <- Seq(2, 3, 5) do
       check(
-        Bijector.simplexStickBreaking[A, C],
+        Bijectors.simplexStickBreaking[A, C],
         n = k - 1,
         square = x => x.select(Axis[C].at(0 until k - 1))
       )

@@ -77,8 +77,19 @@ trait Part extends ModelBase:
   // implemented only by Model: the compile error for an object that extends
   // a part but not Model names this member
   private[witdraw] def alsoExtendModel: Scope
-  // final, as in RepeatedScope, so that nothing is both, see Scope.AxesOf
-  final override private[witdraw] def repeated: Boolean = false
+  // final, as in AddsAxis, so that nothing is both, see Scope.AxesOf
+  final override private[witdraw] def addsAxis: Boolean = false
+
+/** A model that adds the axis `L` in front of the axes of the sites declared
+  * in it, when they are seen from outside, see [[Scope.AxesOf]]. What the
+  * axis means is up to the trait that extends this one. Like a [[Part]], it is
+  * declared as an object that also extends `Model`, which places it; it is
+  * never a part as well.
+  */
+trait AddsAxis[L] extends ModelBase:
+  // implemented only by Model, as for Part
+  private[witdraw] def alsoExtendModel: Scope
+  final override private[witdraw] def addsAxis: Boolean = true
 
 /** What all models have in common: a name, a path, and a scope for what is
   * declared inside them.
@@ -95,10 +106,10 @@ trait ModelBase(using parent: Scope) extends Scope:
     */
   private[witdraw] def declaredIn: Option[Scope] = None
 
-  /** Whether this is a [[RepeatedScope]]; fixed, and final, in it and in
+  /** Whether this is an [[AddsAxis]]; fixed, and final, in it and in
     * [[Part]], so that nothing is both.
     */
-  private[witdraw] def repeated: Boolean = false
+  private[witdraw] def addsAxis: Boolean = false
 
   /** Sites and models declared in this model's body are inside it. */
   protected given Scope = this

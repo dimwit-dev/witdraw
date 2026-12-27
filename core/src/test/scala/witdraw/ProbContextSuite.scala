@@ -25,6 +25,15 @@ class ProbContextSuite extends munit.FunSuite:
     draws.map(_.mu.item).zip(expected).foreach((a, b) => assertEqualsFloat(a, b, 1e-5f))
     assertEquals(draws.map(_.mu.item).distinct.size, 3)
 
+  test("a constant of a model first used in ForwardSampler.sample stays usable"):
+    object scaled extends Model:
+      object X extends Site[Tensor0[Float32]]
+      val scale = Tensor0(2f) + Tensor0(1f)
+      def apply()(using ProbContext) = (x = X ~ Normal(Tensor0(0f), scale))
+    // the object is initialised by the first run
+    assertEquals(ForwardSampler.sample(Key(1), 3)(scaled()).size, 3)
+    assertEquals(scaled.scale.item, 3f)
+
   test("stacked stacks the draws of a quantity along Draw"):
     val draws = ForwardSampler.sample(Key(1), 3)(model)
     val y: Tensor2[Draw, Sample, Float32] = draws.map(_.y).stacked
@@ -47,11 +56,11 @@ class ProbContextSuite extends munit.FunSuite:
     // the error names the field type that is not a tensor
     assert(compileErrors("draws.stacked").contains("WithDraw[Location]"))
 
-  test("ForwardSampler.sample over a chain runs the model at each of its draws"):
+  test("ForwardSampler.sample over samples runs the model at each of them"):
     val latent = Latent.discover(observe(Y := yData)(model))
     val starts = Key(4).split(5).map(latent.initRandom(_))
     val chain = inference.Chain(starts.map(_ -> ()), Key(0))
-    val replicated = ForwardSampler.sample(Key(2), chain): s =>
+    val replicated = ForwardSampler.sample(Key(2), chain.samples): s =>
       observe(Mu := s.mu, Sigma := s.sigma)(model)
     assertEquals(replicated.size, 5)
     replicated.map(_.mu.item).zip(chain.samples.map(_.mu.item)).foreach((a, b) => assertEqualsFloat(a, b, 1e-5f))

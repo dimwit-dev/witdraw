@@ -167,7 +167,7 @@ println(s"alpha:   ${prior.alpha}")
 println(s"sigma:   ${prior.sigma}")
 // sigma:   [ 0.3119948 23.80437   23.602917   4.175702   3.3923845]
 println(s"mean(y): ${prior.y.mean(Axis[Sample])}")
-// mean(y): [ -0.72854996 -20.11338      4.2372236    8.002788    10.499734  ]
+// mean(y): [ -0.7279596 -20.11342     4.23697     8.003561   10.502124 ]
 ```
 
 The spread of these draws shows how vague our priors are. The values of $y$ on their own are draws from the
@@ -194,7 +194,7 @@ val fixed = withFixedSigma.stacked
 println(s"sigma:   ${fixed.sigma}")
 // sigma:   [1. 1. 1. 1. 1.]
 println(s"mean(y): ${fixed.y.mean(Axis[Sample])}")
-// mean(y): [-11.509206  -9.891043 -20.208122 -23.359    -13.362845]
+// mean(y): [-11.50936    -9.891749  -20.207754  -23.35921   -13.3631735]
 ```
 
 These are draws from the conditional distribution
@@ -477,12 +477,12 @@ $p(y_\text{rep} \mid y_\text{obs}, x)$.
 No new machinery is needed: this is the same model, the same `observe` and the
 same `ForwardSampler` as in the prior predictive check. Only the values we fix
 are different. Fixing the parameters is plain conditioning here, because they
-are drawn before $y$. Given the chain, `ForwardSampler.sample` runs the model
-once for each of its draws; the function gets the model's result at the draw:
+are drawn before $y$. Given the samples of the chain, `ForwardSampler.sample` runs
+the model once for each of them; the function gets the sample:
 
 ```scala
 val replicated =
-  ForwardSampler.sample(replicateKey, nutsChain): s =>
+  ForwardSampler.sample(replicateKey, nutsChain.samples): s =>
     observe(
       regression.Alpha := s.alpha,
       regression.Beta := s.beta,
@@ -512,7 +512,7 @@ val replicatedSd = replicated.stacked.y.std(Axis[Sample])
 val observedSd = yData.std
 // observedSd: Tensor[EmptyTuple, Float32] = 2.5420456
 val pValue = (replicatedSd >! observedSd).asFloat32.mean
-// pValue: Tensor[EmptyTuple, Float32] = 0.523
+// pValue: Tensor[EmptyTuple, Float32] = 0.52000004
 ```
 
 A value close to 0 or 1 would mean that the observed spread is unusual under
@@ -609,7 +609,7 @@ that is tighter on the weights:
 ```scala
 val tightPrior = ForwardSampler.sample(priorKey, 5):
   composedRegression.prior(featureExtent, betaScale = 1f)
-// tightPrior: Seq[NamedTuple[Tuple3["alpha", "beta", "sigma"], Tuple3[Tensor0[Float32], Tensor1[Feature, Float32], Tensor0[Float32]]]] = List(
+// tightPrior: Seq[NamedTuple[Tuple3["alpha", "beta", "sigma"], Tuple3[Tensor0[Float32], Tensor1[Feature, Float32], Tensor0[Float32]]]] = Vector(
 //   (-1.2888534, [2.0225081 0.0529228], 0.3119948),
 //   (-20.063835, [-0.4250271 -1.4917475], 23.80437),
 //   (1.7018878, [0.38248122 1.6469454 ], 23.602917),
@@ -656,5 +656,5 @@ each has a direct counterpart in the code:
 | $\theta \mapsto \log p(\theta, y_\text{obs} \mid x)$, the log posterior up to a constant | `latent.modelLogDensity`, with `latent = Latent.discover(observe(regression.Y := yData)(regression(xData)))` |
 | Draws $\theta^{(s)} \sim p(\theta \mid y_\text{obs}, x)$ | `NUTS.adapt(latent, …).sample(…).samples` |
 | Posterior means, standard deviations, credible intervals | `summary(chains)(…)` |
-| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain)(s => observe(regression.Alpha := s.alpha, …)(regression(xData)))` |
+| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain.samples)(s => observe(regression.Alpha := s.alpha, …)(regression(xData)))` |
 | Prior times likelihood, $p(\theta)\, p(y \mid \theta, x)$ | `composedRegression(xData)`, which runs the models `prior` and `likelihood` |

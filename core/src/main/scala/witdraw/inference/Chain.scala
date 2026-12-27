@@ -74,6 +74,13 @@ final class Chain[P, I](val draws: Seq[(P, I)], resultKey: Random.Key):
 
   override def toString: String = s"Chain($size draws)"
 
+/** The model's result at a `P`, e.g. at the parameters of a [[Latent]], whose
+  * model returns an `A`. What the model still draws there, e.g. the sites
+  * summed out with [[marginalize]], it draws with `key`.
+  */
+trait ModelResult[P, +A]:
+  def result(p: P, key: dimwit.random.Random.Key): A
+
 /** What a sampler reports about each of its draws, that generic code, such as
   * diagnostics and plots, can use.
   */

@@ -253,7 +253,7 @@ class PlateSuite extends munit.FunSuite:
     val lonely = compileErrors("object lonely extends Plate[Group]")
     assert(lonely.contains("alsoExtendModel"), lonely)
     val both = compileErrors("object both extends Plate[Group], Linear, Model")
-    assert(both.contains("repeated"), both)
+    assert(both.contains("addsAxis"), both)
 
   // a plate written once, as a trait, and used in two places
   trait Effects extends Plate[Group]:

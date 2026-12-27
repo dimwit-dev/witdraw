@@ -450,12 +450,12 @@ $p(y_\text{rep} \mid y_\text{obs}, x)$.
 No new machinery is needed: this is the same model, the same `observe` and the
 same `ForwardSampler` as in the prior predictive check. Only the values we fix
 are different. Fixing the parameters is plain conditioning here, because they
-are drawn before $y$. Given the chain, `ForwardSampler.sample` runs the model
-once for each of its draws; the function gets the model's result at the draw:
+are drawn before $y$. Given the samples of the chain, `ForwardSampler.sample` runs
+the model once for each of them; the function gets the sample:
 
 ```scala mdoc:silent
 val replicated =
-  ForwardSampler.sample(replicateKey, nutsChain): s =>
+  ForwardSampler.sample(replicateKey, nutsChain.samples): s =>
     observe(
       regression.Alpha := s.alpha,
       regression.Beta := s.beta,
@@ -608,5 +608,5 @@ each has a direct counterpart in the code:
 | $\theta \mapsto \log p(\theta, y_\text{obs} \mid x)$, the log posterior up to a constant | `latent.modelLogDensity`, with `latent = Latent.discover(observe(regression.Y := yData)(regression(xData)))` |
 | Draws $\theta^{(s)} \sim p(\theta \mid y_\text{obs}, x)$ | `NUTS.adapt(latent, …).sample(…).samples` |
 | Posterior means, standard deviations, credible intervals | `summary(chains)(…)` |
-| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain)(s => observe(regression.Alpha := s.alpha, …)(regression(xData)))` |
+| Draws $y_\text{rep} \sim p(y_\text{rep} \mid y_\text{obs}, x)$ | `ForwardSampler.sample(key, chain.samples)(s => observe(regression.Alpha := s.alpha, …)(regression(xData)))` |
 | Prior times likelihood, $p(\theta)\, p(y \mid \theta, x)$ | `composedRegression(xData)`, which runs the models `prior` and `likelihood` |

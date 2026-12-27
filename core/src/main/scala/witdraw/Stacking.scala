@@ -1,8 +1,6 @@
 package witdraw
 
 import dimwit.*
-import dimwit.jax.Jax
-import dimwit.random.Random
 import dimwit.tensortree.TensorTree
 import scala.NamedTuple.NamedTuple
 import me.shadaj.scalapy.py
@@ -47,9 +45,8 @@ extension [N <: Tuple, V <: Tuple](draws: Seq[NamedTuple[N, V]])
   ): NamedTuple[N, Tuple.Map[V, WithDraw]] =
     all.fromPyTree(Stacking.stack(draws))
 
-/** Stacks values along a leading axis, runs functions vectorised over it, and
-  * splits the results again, at the level of their pytrees, so that the
-  * values may be of any [[TensorTree]].
+/** Stacks values along a leading axis, at the level of their pytrees, so that
+  * the values may be of any [[TensorTree]].
   */
 private[witdraw] object Stacking:
 
@@ -65,28 +62,3 @@ private[witdraw] object Stacking:
     "lambda trees: (lambda np, jax: jax.tree_util.tree_map(" +
       "lambda *xs: jax.numpy.asarray(np.stack(xs)), *trees))(__import__('numpy'), __import__('jax'))"
   )
-
-  /** `f` run once, vectorised, for every entry along the leading axis of
-    * `stacked`, a pytree of `In`s stacked as by [[stack]]: the result of each
-    * entry, in order.
-    */
-  def vmap[In, B](stacked: py.Any, n: Int)(f: In => B)(using
-      in: TensorTree[In],
-      out: TensorTree[B]
-  ): Seq[B] =
-    // Without traceStack, an exception in `f` reaches the caller as a bare
-    // Python RuntimeError holding only its message, its type and trace lost.
-    val fpy = (entry: Jax.PyDynamic) =>
-      OnError.traceStack:
-        out.toPyTree(f(in.fromPyTree(entry)))
-    val results = Jax.jax_helper.vmap(fpy, 0)(stacked)
-    unstackTree(results, n).as[Seq[py.Dynamic]].map(out.fromPyTree(_))
-
-  private lazy val unstackTree: py.Dynamic = py.eval(
-    "lambda tree, n: (lambda jax: [jax.tree_util.tree_map(lambda x: x[i], tree) for i in range(n)])(__import__('jax'))"
-  )
-
-  /** `n` keys split from `key`, stacked along a leading axis. */
-  def keys(key: Random.Key, n: Int): py.Dynamic =
-    require(n > 0, s"the number of draws must be positive, but is $n")
-    TensorTree[Tensor1[Draw, Random.Key]].toPyTree(key.splitToTensor(Axis[Draw] -> n)).as[py.Dynamic]

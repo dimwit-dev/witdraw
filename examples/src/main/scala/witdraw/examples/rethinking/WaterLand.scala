@@ -75,7 +75,7 @@ object WaterLandExample:
       .split(chains.size)
       .zip(chains)
       .flatMap((key, chain) =>
-        ForwardSampler.sample(key, chain): s =>
+        ForwardSampler.sample(key, chain.samples): s =>
           observe(WaterProp := s.waterProp)(globeTossing(numTosses))
       )
       .stacked

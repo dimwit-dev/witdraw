@@ -61,10 +61,3 @@ case class Observation[T <: Tuple, V](site: SiteDef[T, V], value: Tensor[T, V])
 trait SiteValues:
   /** The value of `site`. */
   def apply[T <: Tuple, V](site: SiteDef[T, V]): Tensor[T, V]
-
-/** The model's result at a `P`, e.g. at the parameters of a [[Latent]], whose
-  * model returns an `A`. What the model still draws there, e.g. the sites
-  * summed out with [[marginalize]], it draws with `key`.
-  */
-trait ModelResult[P, +A]:
-  def result(p: P, key: dimwit.random.Random.Key): A
