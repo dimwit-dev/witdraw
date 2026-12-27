@@ -141,6 +141,8 @@ val xData = Normal.standardNormal(Shape(sampleExtent, featureExtent)).sample(fea
 
 ## Drawing from the joint distribution
 
+Applying the model to its inputs, `regression(xData)`, gives a probabilistic program; nothing is drawn until an interpreter runs it.
+
 As mentioned above, when the model is run, it needs a `ProbContext` to interpret the `~` statements. A context that gives the model a meaning in this way is called an
 *interpreter*. The simplest one is `ForwardSampler`, which runs the generative recipe: it draws each variable in turn, given the  values drawn before it. Each run is therefore one draw $(\alpha, \beta, \sigma, y)$ from the joint distribution.
 

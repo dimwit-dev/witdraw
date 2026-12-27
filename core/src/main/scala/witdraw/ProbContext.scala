@@ -4,7 +4,8 @@ import dimwit.*
 import dimwit.stats.Distribution
 import scala.annotation.implicitNotFound
 
-/** A model that has not been run yet. Given a context, it runs and produces a
+/** A probabilistic program that has not been run yet, e.g. a model applied to
+  * its inputs: `regression(xData)`. Given a context, it runs and produces a
   * value of type A.
   */
 type ProbProg[+A] = ProbContext ?=> A

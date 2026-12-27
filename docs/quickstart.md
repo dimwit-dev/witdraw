@@ -141,6 +141,8 @@ val xData = Normal.standardNormal(Shape(sampleExtent, featureExtent)).sample(fea
 
 ## Drawing from the joint distribution
 
+Applying the model to its inputs, `regression(xData)`, gives a probabilistic program; nothing is drawn until an interpreter runs it.
+
 As mentioned above, when the model is run, it needs a `ProbContext` to interpret the `~` statements. A context that gives the model a meaning in this way is called an
 *interpreter*. The simplest one is `ForwardSampler`, which runs the generative recipe: it draws each variable in turn, given the  values drawn before it. Each run is therefore one draw $(\alpha, \beta, \sigma, y)$ from the joint distribution.
 
@@ -192,7 +194,7 @@ val fixed = withFixedSigma.stacked
 println(s"sigma:   ${fixed.sigma}")
 // sigma:   [1. 1. 1. 1. 1.]
 println(s"mean(y): ${fixed.y.mean(Axis[Sample])}")
-// mean(y): [-11.509206   -9.891043  -20.208122  -23.359     -13.3628435]
+// mean(y): [-11.509206  -9.891043 -20.208122 -23.359    -13.362845]
 ```
 
 These are draws from the conditional distribution
