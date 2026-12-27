@@ -54,12 +54,31 @@ trait ItemContext extends ProbContext
   * [[Scope.ScopedSite.All]]. So does a site of a model declared in the plate,
   * which has its own values for every item, e.g. an instance of a [[Part]]:
   * `object effect extends Linear, Model`.
+  *
+  * A plate may contain plates and [[Markov]] chains, e.g. patients within
+  * hospitals: the code of an item repeats the inner plate, and a site of the
+  * inner plate has the axes of both in front, the outer one first. The inner
+  * plate has the same number of items in every item of the outer one.
+  * {{{
+  * object hospital extends Plate[Hospital], Model:
+  *   object Mean extends Site[Tensor0[Float32]]
+  *   object patient extends Plate[Patient], Model:
+  *     object Y extends Site[Tensor0[Float32]]
+  *     def apply(mean: Tensor0[Float32])(using ItemContext) = (y = Y ~ Normal(mean, Tensor0(1f)))
+  *   def apply(n: Int)(using ItemContext) =
+  *     val mean = Mean ~ Normal(0f, 1f)
+  *     (mean = mean, y = patient.repeat(Axis[Patient] -> n)(patient(mean)).y)
+  *
+  * observe(hospital.patient.Y := yData)   // yData: Tensor2[Hospital, Patient, Float32]
+  * }}}
   */
 trait Plate[L] extends RepeatedScope[L]:
   private given Label[L] = axisLabel
 
   protected def kind: String = "plate"
   protected def unit: String = "item"
+  protected def example: String = "repeat(...)"
+  protected def mayContainRepeated: Boolean = true
 
   /** `body`, run for `extent.size` items, the results stacked along `L`. */
   def repeat[N <: Tuple, Vs <: Tuple](extent: AxisExtent[L])(

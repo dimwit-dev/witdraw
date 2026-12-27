@@ -26,11 +26,23 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
   /** What one repetition is called in errors, e.g. "item". */
   protected def unit: String
 
-  /** Checks that `site` is declared in this scope, or in a model declared in
-    * it, and that the type of every model on the way, which fixes the axes
-    * around it, agrees with where it is declared.
+  /** How the code is repeated, for errors, e.g. "repeat(...)". */
+  protected def example: String
+
+  /** Whether other repeated scopes may be declared inside this one, e.g. a
+    * plate in a plate.
     */
-  private[witdraw] def checkInside(site: SiteDef[?, ?]): Unit =
+  protected def mayContainRepeated: Boolean
+
+  /** Checks a statement of the code of one repetition: its site must be
+    * declared in this scope, or in a model declared in it, and the type of
+    * every model on the way, which fixes the axes around it, must agree with
+    * where it is declared. If there are repeated scopes on the way, the
+    * outermost of them must have sent the statement, with all its
+    * repetitions: their code must not run directly in the code of this one.
+    */
+  private[witdraw] def checkInside(statement: SampleStatement[?, ?]): Unit =
+    val site = statement.site
     val name = path.mkString(".")
     def outside = IllegalArgumentException(
       s"Site '${site.name}' is sampled inside $kind '$name', but it is not declared in the $kind, " +
@@ -47,19 +59,31 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
     val reachesHere = (site.scope eq this) || last.parentScope.exists(_ eq this)
     if !reachesHere then throw outside
     scopes.foreach:
-      case r: RepeatedScope[?] =>
+      case r: RepeatedScope[?] if !mayContainRepeated =>
         throw UnsupportedOperationException(
           s"Site '${site.name}' is in ${r.kind} '${r.path.mkString(".")}', inside $kind '$name': " +
             s"a ${r.kind} inside a $kind is not supported yet."
         )
       case m: ModelBase =>
         if !m.declaredIn.exists(d => m.parentScope.exists(_ eq d)) then
+          val fix = m match
+            case _: RepeatedScope[?] => "Let the trait not extend Model"
+            case _                   => "Make the trait extend Part instead"
           throw IllegalArgumentException(
             s"Model '${m.path.mkString(".")}' is declared in $kind '$name', but it is an instance of a trait " +
               s"that extends Model, which describes a model outside all ${kind}s: its sites would have the wrong " +
-              s"type outside the $kind. Make the trait extend Part instead, and write: object ${m.name} extends <the trait>, Model"
+              s"type outside the $kind. $fix, and write: object ${m.name} extends <the trait>, Model"
           )
       case _ => throw outside
+    val sender = statement.distribution match
+      case d: PerEntry[?, ?, ?] => Some(d.owner)
+      case _                    => None
+    for r <- scopes.collect { case r: RepeatedScope[?] => r }.lastOption if !sender.exists(_ eq r) do
+      throw IllegalArgumentException(
+        s"Site '${site.name}' is in ${r.kind} '${r.path.mkString(".")}', but its code runs directly in $kind " +
+          s"'$name', not for every ${r.unit} of the ${r.kind}: call it through the ${r.kind}, e.g. " +
+          s"${r.name}.${r.example}."
+      )
 
   /** The code of one repetition, run for `extent.size` repetitions by a
     * [[SiteBySite]] runner, each with its own values: the handlers and the
@@ -77,7 +101,7 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
     protected def weighs: Boolean = false
 
     protected def own[T <: Tuple, V](statement: SampleStatement[T, V], entry: py.Dynamic): Option[Tensor[T, V]] =
-      checkInside(statement.site)
+      checkInside(statement)
       None
 
     /** Sends the site out, all repetitions stacked, with its lifted distribution
@@ -121,7 +145,7 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
     ): Distribution[L *: T, V] =
       given Labels[T] = site.labels
       val whole = TensorTree.tensor[L *: T, V]
-      new PerEntry[L, T, V]:
+      new PerEntry[L, T, V](RepeatedScope.this):
         def sample(k: Random.Key): Tensor[L *: T, V] =
           val keys = TensorTree.tensor[Tuple1[L], Random.Key].toPyTree(k.splitToTensor(extent))
           whole.fromPyTree(runEntries(before, Target.Draw(site, keys.as[py.Dynamic]))._1.target)
@@ -134,8 +158,12 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
 /** The distribution of a site of a [[RepeatedScope]], all repetitions stacked
   * along `L`, which also gives the log-density of each repetition: e.g. to
   * sum out a site of a plate, the items are treated one by one.
+  *
+  * @param owner
+  *   the scope whose repetitions these are; if it is inside another one, the
+  *   distribution that arrives outside is that of the outer scope
   */
-private[witdraw] abstract class PerEntry[L: Label, T <: Tuple, V](using Labels[L *: T]) extends Distribution[L *: T, V]:
+private[witdraw] abstract class PerEntry[L: Label, T <: Tuple, V](val owner: RepeatedScope[?])(using Labels[L *: T]) extends Distribution[L *: T, V]:
   /** The log-density of each repetition; [[logProb]] is their sum. */
   def logProbs(x: Tensor[L *: T, V]): Tensor1[L, Float32]
   final def logProb(x: Tensor[L *: T, V]): Tensor0[LogProb] = LogProb(logProbs(x).sum)

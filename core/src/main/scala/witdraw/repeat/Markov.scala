@@ -57,11 +57,16 @@ trait NextContext extends StepContext:
   * sampled after it: for `y ~ f(prev(z))` with `z` sampled after `y`, the
   * distribution of all `y` would depend on all `z`, which are not known yet.
   * `first` and `next` must sample the same sites, in the same order.
+  *
+  * A chain can be declared in a [[Plate]], one for every item, but a plate or
+  * a chain inside a chain is not supported yet.
   */
 trait Markov[L] extends RepeatedScope[L]:
 
   protected def kind: String = "chain"
   protected def unit: String = "step"
+  protected def example: String = "chain(...)"
+  protected def mayContainRepeated: Boolean = false
 
   /** The chain of `extent.size` steps: `first` for the first, and `next` for
     * every step after it, the results stacked along `L`.

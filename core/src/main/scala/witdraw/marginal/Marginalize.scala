@@ -27,7 +27,9 @@ import dimwit.tensortree.TensorTree
   * of values of several sites. A site of a [[witdraw.repeat.Plate]] is summed out in every
   * item: N items with K values each cost K runs, not K^N, as the items are
   * independent. So only sites of the same item may depend on it: e.g. the
-  * label of a data point is used for that data point only.
+  * label of a data point is used for that data point only. The item may
+  * contain plates and chains whose sites depend on it, but a site inside
+  * these cannot be summed out yet.
   *
   * It is an error to give a site twice, a site the model never samples, a site
   * that has a value, e.g. an observed one, or a site of a plate that a site

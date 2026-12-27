@@ -7,7 +7,7 @@ import dimwit.random.Random
 import dimwit.stats.{Distribution, LogProb}
 import dimwit.tensor.{Label, Labels}
 import dimwit.tensortree.TensorTree
-import witdraw.repeat.{ItemContext, PerEntry, Plate, SiteBySite, Vmapped}
+import witdraw.repeat.{ItemContext, PerEntry, Plate, RepeatedScope, SiteBySite, Vmapped}
 import me.shadaj.scalapy.py
 import scala.collection.mutable
 
@@ -37,11 +37,21 @@ private[marginal] final class SumOut(z: SiteDef[?, ?], block: ProbProg[Any], out
     extends SiteBySite[Any](outer), Vmapped[Any]:
 
   /** The plate whose items each have a `z`, if any. */
-  private val plate: Option[Plate[?]] = SumOut.plateOf(z)
+  private val plate: Option[Plate[?]] =
+    SumOut.repeatedAround(z) match
+      case Nil               => None
+      case List(p: Plate[?]) => Some(p)
+      case scopes            =>
+        throw UnsupportedOperationException(
+          s"Site '${z.name}' is summed out, but it is in ${scopes.map(s => s"'${s.path.mkString(".")}'").mkString(", in ")}. " +
+            "Only sites outside plates and chains, or in a plate that is not in another one, can be summed out so far."
+        )
 
-  /** Whether `site` has a value for every item of the plate of `z`. */
+  /** Whether `site` has a value for every item of the plate of `z`, which it
+    * does also if it is in a plate or a chain inside that plate.
+    */
   private def inPlate(site: SiteDef[?, ?]): Boolean =
-    plate.exists(p => SumOut.plateOf(site).exists(_ eq p))
+    plate.exists(p => SumOut.repeatedAround(site).exists(_ eq p))
 
   /** The values of `z`, along a leading axis, as a pytree. */
   private var zValues: py.Dynamic = py.None.as[py.Dynamic]
@@ -70,7 +80,7 @@ private[marginal] final class SumOut(z: SiteDef[?, ?], block: ProbProg[Any], out
     else if !inPlate(statement.site) then Jax.jnp.zeros(py.Dynamic.global.tuple())
     else
       statement.distribution match
-        case d: PerEntry[?, ?, ?] =>
+        case d: PerEntry[?, ?, ?] if plate.exists(_ eq d.owner) =>
           TensorTree.tensor[Tuple1[Any], Float32](using SumOut.axis)
             .toPyTree(d.asInstanceOf[PerEntry[Any, Tuple, V]].logProbs(x.asInstanceOf[Tensor[Any *: Tuple, V]]))
             .as[py.Dynamic]
@@ -173,7 +183,7 @@ private[marginal] final class SumOut(z: SiteDef[?, ?], block: ProbProg[Any], out
       type InPlate = Any *: Tuple
       given Label[Any] = plate.get.axisLabel.asInstanceOf[Label[Any]]
       given Labels[InPlate] = site.labels.asInstanceOf[Labels[InPlate]]
-      val d = new PerEntry[Any, Tuple, Any]:
+      val d = new PerEntry[Any, Tuple, Any](plate.get):
         def sample(key: Random.Key): Tensor[InPlate, Any] = tree.fromPyTree(draw(key)).asInstanceOf[Tensor[InPlate, Any]]
         def logProbs(x: Tensor[InPlate, Any]): Tensor1[Any, Float32] =
           TensorTree.tensor[Tuple1[Any], Float32].fromPyTree(logP(x.asInstanceOf[Tensor[Tuple, Any]]))
@@ -237,13 +247,16 @@ private[marginal] final class SumOut(z: SiteDef[?, ?], block: ProbProg[Any], out
 
 private[marginal] object SumOut:
 
-  /** The plate `site` is declared in, directly or in a model inside it. */
-  def plateOf(site: SiteDef[?, ?]): Option[Plate[?]] =
+  /** The plates and chains that `site` is declared in, directly or in a model
+    * inside them, the innermost first.
+    */
+  private def repeatedAround(site: SiteDef[?, ?]): List[RepeatedScope[?]] =
     Iterator
       .iterate(Option(site.scope))(_.flatMap(_.parentScope))
       .takeWhile(_.isDefined)
       .flatten
-      .collectFirst { case p: Plate[?] => p }
+      .collect { case r: RepeatedScope[?] => r }
+      .toList
 
   private trait Item derives Label
 

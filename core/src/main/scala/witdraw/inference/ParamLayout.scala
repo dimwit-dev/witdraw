@@ -146,7 +146,8 @@ private[witdraw] object ParamLayout:
                 "distribution where `~` is written, so it is unknown when that type is a plain " +
                 "Distribution, or a type parameter of a helper. Keep the distribution's own type at `~`, " +
                 "pass the support into a helper with `(using SupportOf[D, T, V])`, or give the " +
-                "distribution's class a `given SupportOf`."
+                "distribution's class a `given SupportOf`. It is also unknown for some constrained vectors " +
+                "and matrices in plates, e.g. a simplex in a plate within a plate, which are not supported yet."
             )
           case support =>
             throw IllegalArgumentException(
