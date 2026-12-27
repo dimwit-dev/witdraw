@@ -1,8 +1,11 @@
 package witdraw
+package marginal
 
 import dimwit.*
 import dimwit.random.Random
 import dimwit.stats.*
+import witdraw.repeat.{ItemContext, Plate}
+import witdraw.inference.Latent
 
 class MarginalizeSuite extends munit.FunSuite:
 

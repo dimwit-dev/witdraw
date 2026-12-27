@@ -1,4 +1,5 @@
 package witdraw
+package repeat
 
 import dimwit.*
 import dimwit.jax.Jax
@@ -10,7 +11,7 @@ import scala.collection.mutable
 
 /** Code run for several entries along a leading axis, e.g. the items of a
   * [[Plate]], the steps of a [[Markov]] chain or the values of the site that
-  * [[sumOut]] sums out, whose sites are sent out one at a time, each once for
+  * [[witdraw.marginal.sumOut]] sums out, whose sites are sent out one at a time, each once for
   * all entries.
   *
   * The sites are sent out in the order in which the code samples them: a
@@ -216,7 +217,7 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
       py.Dynamic.global.tuple(Seq(w, targetOut, result, bounds, observedValue).toPythonCopy)
 
 /** A runner that runs all entries at once, under vmap: the items of a
-  * [[Plate]], or the values of the site that [[sumOut]] sums out. The code
+  * [[Plate]], or the values of the site that [[witdraw.marginal.sumOut]] sums out. The code
   * of an entry sees an [[ItemContext]].
   */
 private[witdraw] trait Vmapped[A] extends SiteBySite[A]:

@@ -5,7 +5,7 @@ import dimwit.stats.*
 import dimwit.tensortree.TreeOf.foreachWithName
 import dimwit.tensortree.TreeOf.ops.*
 import witdraw.*
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 
 /** A [[Model]] built from models: a location-scale regression for two
   * outcomes, e.g. blood pressure and cholesterol, measured on the same

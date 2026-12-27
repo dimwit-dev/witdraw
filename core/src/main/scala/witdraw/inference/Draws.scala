@@ -4,7 +4,7 @@ import dimwit.*
 import dimwit.tensor.Labels
 import dimwit.tensortree.TensorTree
 
-import witdraw.{AxisNames, Draw, FieldNames, stacked}
+import witdraw.{Draw, stacked}
 
 /** The draws of one quantity: one sequence per chain, all of the same length.
   */

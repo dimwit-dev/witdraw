@@ -4,7 +4,7 @@ import dimwit.*
 import dimwit.stats.*
 import witdraw.*
 import witdraw.distributions.Ordered
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 
 /** Three-state Hidden Markov Model with Gaussian emissions, ported from the
   * Stan reference model:

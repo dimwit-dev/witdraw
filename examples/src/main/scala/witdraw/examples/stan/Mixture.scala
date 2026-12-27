@@ -4,7 +4,9 @@ import dimwit.*
 import dimwit.stats.*
 import witdraw.*
 import witdraw.distributions.Ordered
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
+import witdraw.repeat.{ItemContext, Plate}
+import witdraw.marginal.marginalize
 
 /** Univariate Gaussian mixture with `K` components, ported from the Stan
   * reference model:
@@ -35,7 +37,7 @@ import witdraw.inference.NUTS
   * data arise: each point picks a component `z ~ Categorical(theta)`, and is
   * drawn from it, `y ~ Normal(mu[z], sigma[z])`, one point per item of the
   * plate `point`. Summing the components out is a choice of inference, made
-  * outside the model with [[marginalize]]: NUTS then samples the same
+  * outside the model with [[witdraw.marginal.marginalize]]: NUTS then samples the same
   * marginal posterior of `theta`, `mu` and `sigma` as Stan, and the result of
   * every draw holds a component for every point, drawn from its posterior.
   *

@@ -1,4 +1,5 @@
 package witdraw
+package inference
 
 import scala.NamedTuple.NamedTuple
 

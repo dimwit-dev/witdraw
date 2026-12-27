@@ -1,4 +1,5 @@
 package witdraw
+package repeat
 
 import dimwit.*
 import dimwit.jax.Jax
@@ -32,7 +33,7 @@ trait ItemTransform:
 
 /** The transformations that the contexts outside ask `plate` to apply to the
   * code of every item, outermost first: the way for a transformation of a
-  * whole model to act inside the items, e.g. [[marginalize]], which sums out
+  * whole model to act inside the items, e.g. [[witdraw.marginal.marginalize]], which sums out
   * a site of the plate in every item. The plate needs to know nothing about
   * them.
   */

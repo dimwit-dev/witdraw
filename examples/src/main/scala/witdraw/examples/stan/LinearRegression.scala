@@ -3,6 +3,7 @@ package witdraw.examples.stan
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
+import witdraw.inference.Latent
 
 object LinearRegression:
 

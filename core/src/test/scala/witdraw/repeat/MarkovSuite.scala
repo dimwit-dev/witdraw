@@ -1,8 +1,10 @@
 package witdraw
+package repeat
 
 import dimwit.*
 import dimwit.random.Random
 import dimwit.stats.*
+import witdraw.inference.Latent
 
 class MarkovSuite extends munit.FunSuite:
 

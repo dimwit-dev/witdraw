@@ -2,6 +2,7 @@ package witdraw
 
 import dimwit.*
 import dimwit.stats.*
+import witdraw.inference.Latent
 import scala.collection.mutable
 
 import NormalModel.*

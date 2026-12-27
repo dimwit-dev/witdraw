@@ -1,4 +1,5 @@
 package witdraw
+package inference
 
 import dimwit.*
 import dimwit.random.Random
@@ -31,7 +32,7 @@ trait LatentDim derives Label
   * }}}
   *
   * The latent sites are laid out in the parameters by a [[ParamLayout]].
-  * Sites summed out with [[marginalize]] are not latent sites: the model
+  * Sites summed out with [[witdraw.marginal.marginalize]] are not latent sites: the model
   * itself sums them out.
   */
 sealed abstract class Latent private (
@@ -96,7 +97,7 @@ sealed abstract class Latent private (
     * type as a forward run of the model, e.g. a prior sample, so prior and
     * posterior samples are read the same way.
     *
-    * Sites summed out with [[marginalize]] are drawn from their posterior given
+    * Sites summed out with [[witdraw.marginal.marginalize]] are drawn from their posterior given
     * the parameters, with `key`, so the result of a draw of a chain is a draw
     * of the joint posterior; `chain.samples` gives every draw a key of its
     * own. Nothing else is drawn.
@@ -188,7 +189,7 @@ object Latent:
     *
     * The parameters are meant for gradient-based inference, so every latent
     * site must be continuous (`Float32`); a discrete latent site is an error,
-    * unless it is summed out with [[marginalize]].
+    * unless it is summed out with [[witdraw.marginal.marginalize]].
     *
     * Each latent site is sampled through the [[Bijector]] of the [[Support]]
     * of its distribution, e.g. on the log scale for `HalfNormal`, by

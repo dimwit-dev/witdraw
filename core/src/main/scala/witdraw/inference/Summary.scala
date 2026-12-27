@@ -4,7 +4,6 @@ import dimwit.*
 import dimwit.tensor.Labels
 import dimwit.tensortree.{TensorTree, TreeOf}
 
-import witdraw.{AxisNames, FieldNames}
 
 /** A summary of MCMC chains, in the style of ArviZ's `summary`: one row per
   * element of each quantity, with its mean, standard deviation, highest

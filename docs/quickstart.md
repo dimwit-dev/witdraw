@@ -50,7 +50,7 @@ tensors and distributions, and WitDraw itself:
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 import witdraw.inference.Summary.summary
 ```
 

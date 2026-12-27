@@ -68,7 +68,7 @@ trait Query[R]:
   *   the [[Support]] of the distribution
   * @param value
   *   the site's value, if a handler has fixed it: data from [[observe]], or a
-  *   value inference sets, e.g. a parameter of a [[Latent]]. Interpreters use
+  *   value inference sets, e.g. a parameter of a [[witdraw.inference.Latent]]. Interpreters use
   *   it instead of drawing, and score it.
   */
 case class SampleStatement[T <: Tuple, V](

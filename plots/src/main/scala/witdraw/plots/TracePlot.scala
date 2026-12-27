@@ -7,8 +7,7 @@ import dimwit.tensor.Labels
 
 import dimwit.tensortree.{TensorTree, TreeOf}
 
-import witdraw.{AxisNames, FieldNames}
-import witdraw.inference.{Diagnostics, Draws, ModelResult, SamplerInfo}
+import witdraw.inference.{AxisNames, Diagnostics, Draws, FieldNames, ModelResult, SamplerInfo}
 
 /** Trace plots of MCMC chains, in the style of ArviZ's `plot_trace`: for each
   * element of a quantity, one row with the density of every chain on the left

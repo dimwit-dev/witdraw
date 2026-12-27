@@ -1,4 +1,5 @@
 package witdraw
+package marginal
 
 import dimwit.*
 import dimwit.jax.Jax
@@ -6,6 +7,7 @@ import dimwit.random.Random
 import dimwit.stats.{Distribution, LogProb}
 import dimwit.tensor.Labels
 import dimwit.tensortree.TensorTree
+import witdraw.repeat.{ItemContext, SiteBySite, Vmapped}
 import me.shadaj.scalapy.py
 import me.shadaj.scalapy.py.SeqConverters
 import scala.collection.mutable
@@ -42,7 +44,7 @@ private[witdraw] def sumOut[A](z: SiteDef[?, ?])(block: ProbProg[A])(using outer
   SumOut(z, c => block(using c), outer).run()
 
 /** `block`, which gets the context to run in, with `z` summed out. Every
-  * context it gets is an [[ItemContext]], so that the code of an item can be
+  * context it gets is an [[witdraw.repeat.ItemContext]], so that the code of an item can be
   * a block, see [[SumOut.inItem]].
   */
 private final class SumOut[A](z: SiteDef[?, ?], block: ProbContext => A, outer: ProbContext)

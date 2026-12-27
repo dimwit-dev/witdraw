@@ -3,6 +3,7 @@ package distributions
 
 import dimwit.*
 import dimwit.stats.*
+import witdraw.inference.Latent
 import me.shadaj.scalapy.py
 
 class InverseSuite extends munit.FunSuite:

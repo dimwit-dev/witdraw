@@ -3,6 +3,7 @@ package distributions
 
 import dimwit.*
 import dimwit.stats.*
+import witdraw.inference.Latent
 
 class OrderedSuite extends munit.FunSuite:
 

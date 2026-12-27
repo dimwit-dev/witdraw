@@ -3,6 +3,7 @@ package witdraw
 import dimwit.*
 import dimwit.stats.*
 import dimwit.tensortree.TreeOf.ops.*
+import witdraw.inference.Latent
 
 class ModelSuite extends munit.FunSuite:
 

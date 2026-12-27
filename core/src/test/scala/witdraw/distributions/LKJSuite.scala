@@ -2,6 +2,7 @@ package witdraw
 package distributions
 
 import dimwit.*
+import witdraw.inference.Latent
 
 class LKJSuite extends munit.FunSuite:
 

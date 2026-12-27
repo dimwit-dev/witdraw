@@ -58,7 +58,7 @@ final class Chain[P, I](val draws: Seq[(P, I)], resultKey: Random.Key):
     * stack it: `samples.map(_.mu).stacked` is a `Tensor1[Draw, Float32]`.
     *
     * What the model still draws at a draw, e.g. the sites summed out with
-    * [[marginalize]], it draws with a key of its own for each draw, split from
+    * [[witdraw.marginal.marginalize]], it draws with a key of its own for each draw, split from
     * the chain's: the same chain gives the same samples.
     */
   def samples[A](using model: ModelResult[P, A]): Seq[A] =
@@ -76,7 +76,7 @@ final class Chain[P, I](val draws: Seq[(P, I)], resultKey: Random.Key):
 
 /** The model's result at a `P`, e.g. at the parameters of a [[Latent]], whose
   * model returns an `A`. What the model still draws there, e.g. the sites
-  * summed out with [[marginalize]], it draws with `key`.
+  * summed out with [[witdraw.marginal.marginalize]], it draws with `key`.
   */
 trait ModelResult[P, +A]:
   def result(p: P, key: dimwit.random.Random.Key): A

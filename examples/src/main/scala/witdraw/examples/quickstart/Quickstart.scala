@@ -3,7 +3,7 @@ package witdraw.examples.quickstart
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 import witdraw.inference.Summary.summary
 
 import scala.concurrent.{Await, Future, blocking}

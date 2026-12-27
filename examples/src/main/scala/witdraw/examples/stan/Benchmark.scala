@@ -2,7 +2,7 @@ package witdraw.examples.stan
 
 import dimwit.*
 import witdraw.*
-import witdraw.inference.{NUTS, NUTSInfo, NUTSState, SamplingAlgorithm}
+import witdraw.inference.{Latent, NUTS, NUTSInfo, NUTSState, SamplingAlgorithm}
 
 /** Runs WitDraw's NUTS on one of the Stan examples, for the comparison with
   * CmdStan driven by `examples/benchmark/bench.py`.

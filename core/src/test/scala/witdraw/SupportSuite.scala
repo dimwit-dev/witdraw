@@ -2,7 +2,7 @@ package witdraw
 
 import dimwit.*
 import dimwit.stats.*
-import witdraw.inference.{BijectorTo, Bijectors}
+import witdraw.inference.{BijectorTo, Bijectors, Latent}
 import dimwit.tensortree.TensorTree
 import witdraw.distributions.{LKJ, Ordered}
 

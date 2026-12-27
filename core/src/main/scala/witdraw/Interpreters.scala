@@ -75,7 +75,7 @@ object ForwardSampler:
     each(key.split(draws.size).zip(draws))((k, draw) => run(k)(model(draw)))
 
   /** `f` at each of `xs`, compiled once. The first is computed without
-    * compiling, as in [[Latent.discover]]: it initialises the objects that the
+    * compiling, as in [[witdraw.inference.Latent.discover]]: it initialises the objects that the
     * model uses. Initialised inside the compiled run, their constants, e.g. a
     * `val` of a model, would be unusable outside it.
     */
@@ -86,7 +86,7 @@ object ForwardSampler:
 
 /** Computes the log-density of a model in which every site has a value, e.g.
   * the unnormalised log posterior of a model observed on data, with the
-  * parameters set by a [[Latent]]. A free site is an error.
+  * parameters set by a [[witdraw.inference.Latent]]. A free site is an error.
   */
 object ModelScorer:
   def run[A](model: ProbProg[A]): Tensor0[Float32] = runWithResult(model)._2

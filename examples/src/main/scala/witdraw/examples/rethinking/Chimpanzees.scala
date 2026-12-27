@@ -5,13 +5,12 @@ import dimwit.stats.Bernoulli
 import dimwit.stats.Exponential
 import dimwit.stats.Normal
 import dimwit.stats.Uniform
-import witdraw.Latent
 import witdraw.stacked
 import witdraw.ProbContext
 import witdraw.Site
 import witdraw.Model
 import witdraw.observe
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 import witdraw.examples.Plots.{histogramPlot, plotGrid}
 import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import io.github.quafadas.table.*

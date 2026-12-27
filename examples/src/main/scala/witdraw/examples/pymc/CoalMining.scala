@@ -5,7 +5,7 @@ import dimwit.*
 import dimwit.stats.{DiscreteUniform, Exponential, Poisson}
 
 import witdraw.*
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 
 import scala.concurrent.{Await, Future, blocking}
 import scala.concurrent.ExecutionContext.Implicits.global
@@ -14,6 +14,7 @@ import scala.concurrent.duration.Duration
 import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import witdraw.plots.TracePlot.tracePlot
 import witdraw.inference.Summary.summary
+import witdraw.marginal.marginalize
 
 /** The coal mining disasters switchpoint model, after the PyMC example "Coal
   * mining disasters": the yearly number of disasters in the UK from 1851 to

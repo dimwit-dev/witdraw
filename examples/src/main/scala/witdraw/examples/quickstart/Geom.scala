@@ -3,7 +3,7 @@ package witdraw.examples.quickstart
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, LatentDim, NUTS}
 import witdraw.inference.Summary.summary
 
 /** Fitting a statistical shape model to landmarks whose corresponding mesh

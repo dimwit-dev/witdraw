@@ -10,7 +10,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration.Duration
 import witdraw.*
 import witdraw.distributions.{Half, Inverse}
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS, names}
 
 import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import witdraw.ForwardSampler

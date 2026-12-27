@@ -3,6 +3,8 @@ package witdraw.examples.stan
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
+import witdraw.repeat.Markov
+import witdraw.inference.Latent
 import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 
 object AR1:

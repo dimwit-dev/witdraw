@@ -3,8 +3,7 @@ package witdraw.examples.stan
 import dimwit.*
 import dimwit.stats.*
 import witdraw.*
-import witdraw.inference.MAP
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, MAP, NUTS}
 
 /** Bayesian linear regression with **missing predictor values**, ported from
   * the recipe in the Stan User's Guide chapter on missing data:

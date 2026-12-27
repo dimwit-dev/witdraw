@@ -30,9 +30,9 @@ def observe[A](observations: Observation[?, ?]*)(model: ProbProg[A])(using
   )(model)
 
 /** Whether a handler outside fixes the value of `site`, e.g. observes it, so
-  * that the site is not free: [[observe]] and the parameters of a [[Latent]]
+  * that the site is not free: [[observe]] and the parameters of a [[witdraw.inference.Latent]]
   * fix values. A transformation that treats free sites differently asks it,
-  * e.g. [[marginalize]], which sums out only free sites. A handler of your
+  * e.g. [[witdraw.marginal.marginalize]], which sums out only free sites. A handler of your
   * own that fixes values should answer it.
   */
 final case class Fixed(site: SiteDef[?, ?]) extends Query[Boolean]:

@@ -69,7 +69,7 @@ type Model = Scope.Root.Model
 /** A model written once, as a trait, and used as several models: each object
   * that extends it, and `Model`, is one of them, with its own sites. The
   * `Model` an object extends is that of the place it is declared in, so a
-  * part can be used anywhere, also in a [[witdraw.Plate]], and its sites have
+  * part can be used anywhere, also in a [[witdraw.repeat.Plate]], and its sites have
   * the type of that place. An object that extends a part but not `Model` is
   * a compile error.
   */

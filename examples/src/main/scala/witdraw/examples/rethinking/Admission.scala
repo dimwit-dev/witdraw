@@ -5,16 +5,16 @@ import dimwit.tensor.Labels
 import io.github.quafadas.table.*
 import scala.NamedTuple.{Names, DropNames}
 import dimwit.stats.HalfCauchy
-import witdraw.{Draw, ItemContext, Model, Plate, Site, stacked}
+import witdraw.{Draw, Model, Site, stacked}
 import dimwit.stats.Normal
 import dimwit.stats.MVNormal
 import dimwit.stats.Bernoulli
 import witdraw.ForwardSampler
 import witdraw.distributions.LKJ
-import witdraw.Latent
 import witdraw.ProbContext
 import witdraw.observe
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
+import witdraw.repeat.{ItemContext, Plate}
 import dimwit.jax.Jax
 
 object AdmissionEx:

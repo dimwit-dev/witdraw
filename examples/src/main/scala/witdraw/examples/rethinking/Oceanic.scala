@@ -5,7 +5,7 @@ import dimwit.stats.*
 import witdraw.*
 import io.github.quafadas.table.*
 import scala.NamedTuple.{Names, DropNames}
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS}
 import witdraw.examples.Plots.{histogramPlot, plotGrid}
 import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 

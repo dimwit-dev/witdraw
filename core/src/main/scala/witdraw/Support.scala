@@ -57,13 +57,13 @@ enum Support[T <: Tuple, V]:
 
   /** The integers from `lo` until `hi`, element-wise, e.g. of a
     * `DiscreteUniform` or a `Categorical`. Such a site cannot be latent, but
-    * a scalar one can be summed out with [[marginalize]].
+    * a scalar one can be summed out with [[witdraw.marginal.marginalize]].
     */
   case Integers[T <: Tuple, V](lo: Tensor[T, V], hi: Tensor[T, V])
       extends Support[T, V]
 
   /** `false` and `true`, e.g. of a `Bernoulli`. Such a site cannot be latent,
-    * but a scalar one can be summed out with [[marginalize]].
+    * but a scalar one can be summed out with [[witdraw.marginal.marginalize]].
     */
   case Booleans[T <: Tuple]() extends Support[T, Bool]
 

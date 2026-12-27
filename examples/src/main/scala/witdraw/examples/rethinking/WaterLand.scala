@@ -5,7 +5,7 @@ import dimwit.*
 import dimwit.stats.*
 
 import witdraw.*
-import witdraw.inference.NUTS
+import witdraw.inference.{Latent, NUTS, NUTSAdaptation}
 import witdraw.plots.TracePlot.tracePlot
 
 import witdraw.examples.Plots.{histogramPlot, plotGrid}
@@ -14,7 +14,6 @@ import scala.concurrent.{Future, blocking}
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Await
 import scala.concurrent.duration.Duration
-import witdraw.inference.NUTSAdaptation
 import witdraw.ProbContext
 
 object WaterLandExample:

@@ -1,12 +1,14 @@
 package witdraw
+package marginal
 
 import dimwit.*
+import witdraw.repeat.{ItemContext, ItemTransform, ItemTransforms, Plate}
 import scala.collection.mutable
 
 /** Runs `model` with the given discrete sites summed out: the model's
   * distribution becomes the marginal distribution of its other sites, e.g.
   * `p(theta, x) = sum_z p(theta, z, x)`. Inference needs to know nothing:
-  * [[Latent]] finds the other sites, and NUTS, MAP or Laplace work on the
+  * [[witdraw.inference.Latent]] finds the other sites, and NUTS, MAP or Laplace work on the
   * posterior `p(theta | x)`.
   * {{{
   * val posterior = Latent.discover:
@@ -24,7 +26,7 @@ import scala.collection.mutable
   * the other sites: a `DiscreteUniform` with fixed bounds, a `Categorical` or a
   * `Bernoulli`. Outside plates, it must be scalar, and every log-density
   * evaluation runs the model once for each of its values, or each combination
-  * of values of several sites. A site of a [[Plate]] is summed out in every
+  * of values of several sites. A site of a [[witdraw.repeat.Plate]] is summed out in every
   * item, from its value in one item: N items with K values each cost K runs,
   * not K^N, as the items are independent.
   *

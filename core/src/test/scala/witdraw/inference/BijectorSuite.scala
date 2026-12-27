@@ -1,4 +1,5 @@
 package witdraw
+package inference
 
 import dimwit.*
 import dimwit.autodiff.Autodiff
