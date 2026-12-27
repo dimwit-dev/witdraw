@@ -25,21 +25,6 @@ type WithAxis[L] = [X] =>> X match
 )
 trait ItemContext extends ProbContext
 
-/** A transformation of the code of one item of a plate, e.g. summing out a
-  * site of the item.
-  */
-trait ItemTransform:
-  def apply[A](body: ItemContext ?=> A): ItemContext ?=> A
-
-/** The transformations that the contexts outside ask `plate` to apply to the
-  * code of every item, outermost first: the way for a transformation of a
-  * whole model to act inside the items, e.g. [[witdraw.marginal.marginalize]], which sums out
-  * a site of the plate in every item. The plate needs to know nothing about
-  * them.
-  */
-final case class ItemTransforms(plate: Plate[?]) extends Query[Seq[ItemTransform]]:
-  def default = Seq.empty
-
 /** A part of a model that is repeated, once for each item along the axis
   * `L`, the items independent of each other given what the plate is passed:
   * a plate, as in plate notation.
@@ -139,13 +124,6 @@ trait Plate[L] extends RepeatedScope[L]:
     protected def entries: py.Dynamic = items
     protected def perEntry: Boolean = true
 
-    /** The code of an item, with the transformations that the contexts
-      * outside ask for wrapped around it, see [[ItemTransforms]].
-      */
-    private val bodyAt: py.Dynamic => ItemContext ?=> A =
-      val transforms = outer.ask(ItemTransforms(Plate.this))
-      item => transforms.foldRight[ItemContext ?=> A](itemCode(item))((t, body) => t(body))
-
-    protected def code(item: py.Dynamic)(using ItemContext): A = bodyAt(item)
+    protected def code(item: py.Dynamic)(using ItemContext): A = itemCode(item)
 
     def run(): py.Dynamic = sendAll(Some(outTree)).result

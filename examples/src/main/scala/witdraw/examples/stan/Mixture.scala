@@ -6,7 +6,7 @@ import witdraw.*
 import witdraw.distributions.Ordered
 import witdraw.inference.{Latent, NUTS}
 import witdraw.repeat.{ItemContext, Plate}
-import witdraw.marginal.marginalize
+import witdraw.marginal.{marginalize, sampleLast}
 
 /** Univariate Gaussian mixture with `K` components, ported from the Stan
   * reference model:
@@ -38,8 +38,8 @@ import witdraw.marginal.marginalize
   * drawn from it, `y ~ Normal(mu[z], sigma[z])`, one point per item of the
   * plate `point`. Summing the components out is a choice of inference, made
   * outside the model with [[witdraw.marginal.marginalize]]: NUTS then samples the same
-  * marginal posterior of `theta`, `mu` and `sigma` as Stan, and the result of
-  * every draw holds a component for every point, drawn from its posterior.
+  * marginal posterior of `theta`, `mu` and `sigma` as Stan. Afterwards,
+  * [[witdraw.marginal.sampleLast]] draws a component for every point, at every draw.
   *
   * Stan has no explicit prior on `theta`, so it gets the implicit uniform
   * (`Dirichlet(1,...,1)`) prior over the simplex. `sigma ~ lognormal(0, 2)` is
@@ -179,8 +179,9 @@ object Mixture:
     println(
       f"NUTS divergences: ${chain.numDivergent} / ${chain.size}, ${(System.nanoTime() - t0) / 1e9}%.1f s"
     )
-    // the model's results at all draws: keep them, each one runs the model
-    val draws = chain.samples
+    // the model's results at all draws, with the components drawn from their
+    // posterior: keep them, each one runs the model
+    val draws = chain.samplesOf(Key(4L), sampleLast(mixture.point.Z)(mixture.observed(truth.y, k = 2)))
     val samples = draws.stacked
 
     println(s"theta: ${samples.theta.mean(Axis[Draw])}   (true ${params.theta})")

@@ -115,16 +115,14 @@ trait Markov[L] extends RepeatedScope[L]:
       var firstUnknown: Option[Unknown] = scala.None
       val run0 = EntryRun(
         py.None.as[py.Dynamic],
-        Some(Tensor0(0)),
         fixedSites,
         Steps.at(fixedAll, 0),
         target,
         Steps.at(targetData, 0),
         u => firstUnknown = Some(u)
       )
-      val context0 = new Handler(outer) with StepContext:
+      val context0 = new StepContext:
         def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] = run0.sample(statement)
-        override def ask[R](query: Query[R]): R = run0.ask(query)
       val out0 = run0.output(resultOf(first(context0)))
       val stepSites = run0.values.keys.toVector
 
@@ -149,16 +147,14 @@ trait Markov[L] extends RepeatedScope[L]:
         def runNext(x: Jax.PyDynamic, previousOf: Int => py.Dynamic): (EntryRun, py.Dynamic) =
           val run = EntryRun(
             py.None.as[py.Dynamic],
-            Some(TensorTree.tensor[EmptyTuple, Int32].fromPyTree(x.bracketAccess(0))),
             fixedSites,
             x.bracketAccess(1),
             target,
             x.bracketAccess(2),
             u => nextUnknown = Some(u)
           )
-          val context = new Handler(outer) with NextContext:
+          val context = new NextContext:
             def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] = run.sample(statement)
-            override def ask[R](query: Query[R]): R = run.ask(query)
             private[witdraw] def previous[T <: Tuple, V](site: SiteDef[T, V]): Tensor[T, V] =
               checkOrder(site, run)
               stepSites.indexOf(site) match
@@ -177,6 +173,7 @@ trait Markov[L] extends RepeatedScope[L]:
 
         val rest = py.Dynamic.global.slice(1, py.None)
         val inputs = Seq[py.Any](
+          // tells JAX the number of steps, also when there are no values yet
           Jax.jnp.arange(1, extent.size),
           Steps.from(fixedAll, rest),
           Steps.from(targetData, rest)

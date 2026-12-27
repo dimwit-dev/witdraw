@@ -47,7 +47,7 @@ private[witdraw] final class ParamLayout(val slots: Vector[ParamLayout.Slot[?]])
   ): (A, Tensor0[Float32]) =
     var logJacobian = Tensor0(0f)
     val result = model(using
-      new Handler(outer):
+      new ProbContext:
         def sample[T <: Tuple, V](
             statement: SampleStatement[T, V]
         ): Tensor[T, V] =
@@ -60,10 +60,6 @@ private[witdraw] final class ParamLayout(val slots: Vector[ParamLayout.Slot[?]])
               outer.sample(
                 statement.copy(value = Some(value.asInstanceOf[Tensor[T, V]]))
               )
-
-        override def ask[R](query: Query[R]): R = query match
-          case Fixed(site) if bySite.contains(site) => true
-          case _                                    => outer.ask(query)
     )
     (result, logJacobian)
 

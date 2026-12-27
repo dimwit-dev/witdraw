@@ -11,7 +11,7 @@ import scala.collection.mutable
 
 /** Code run for several entries along a leading axis, e.g. the items of a
   * [[Plate]], the steps of a [[Markov]] chain or the values of the site that
-  * [[witdraw.marginal.sumOut]] sums out, whose sites are sent out one at a time, each once for
+  * [[witdraw.marginal.SumOut]] sums out, whose sites are sent out one at a time, each once for
   * all entries.
   *
   * The sites are sent out in the order in which the code samples them: a
@@ -41,6 +41,13 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
     * the entry itself sets for its site, if any.
     */
   protected def own[T <: Tuple, V](statement: SampleStatement[T, V], entry: py.Dynamic): Option[Tensor[T, V]]
+
+  /** The log-density of the site of `statement` at `x` in an entry, as an
+    * array: a number, unless the runner keeps the parts of a site apart, as
+    * [[witdraw.marginal.SumOut]] does for the items of a plate.
+    */
+  protected def logDensity[T <: Tuple, V](statement: SampleStatement[T, V], x: Tensor[T, V]): py.Dynamic =
+    TensorTree.tensor[EmptyTuple, Float32].toPyTree(statement.distribution.logProb(x).asFloat).as[py.Dynamic]
 
   /** Sends `unknown` out, given the run that found it, and keeps its value
     * in [[known]].
@@ -125,9 +132,6 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
     * runner wraps it in the context it promises its code, e.g. an
     * [[ItemContext]].
     *
-    * @param index
-    *   the entry's index, if the entries draw independently: then the
-    *   entry's keys are the keys outside folded with it, see [[ask]]
     * @param fixedSites
     *   the sites with a value, in the order of their values in `fixedHere`
     * @param fixedHere
@@ -140,7 +144,6 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
     */
   protected final class EntryRun(
       entry: py.Dynamic,
-      index: Option[Tensor0[Int32]],
       fixedSites: Vector[SiteDef[?, ?]],
       fixedHere: py.Dynamic,
       target: Target,
@@ -151,7 +154,7 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
       case Target.None           => scala.None
       case Target.Draw(site, _)  => Some(site)
       case Target.Score(site, _) => Some(site)
-    private var logW = Tensor0(0f)
+    private var logW = Jax.jnp.zeros(py.Dynamic.global.tuple())
     private var targetOut: py.Any = py.None
     private var bounds: py.Any = py.None
     private var observedValue: py.Any = py.None
@@ -160,14 +163,6 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
 
     /** The value of every site the run samples, in order, as pytrees. */
     val values = mutable.LinkedHashMap.empty[SiteDef[?, ?], py.Any]
-
-    /** The answer to `query` asked by the code of the entry: entries that
-      * draw independently get keys of their own, from the key outside and
-      * their index; anything else is asked outside.
-      */
-    def ask[R](query: Query[R]): R = (query, index) match
-      case (r: Randomness, Some(i)) => outer.ask(r).map(_.foldIn(i))
-      case _                        => outer.ask(query)
 
     /** The value of the site of `statement` in this run, recorded in
       * [[values]].
@@ -183,7 +178,7 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
     private def valueOf[T <: Tuple, V](statement: SampleStatement[T, V], tree: TensorTree[Tensor[T, V]]): Tensor[T, V] =
       val site = statement.site
       def weigh(v: Tensor[T, V]) =
-        if weighs then logW = logW + statement.distribution.logProb(v).asFloat
+        if weighs then logW = logW + logDensity(statement, v)
         v
       own(statement, entry) match
         case Some(v) => weigh(v)
@@ -198,8 +193,7 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
                   v
                 case _ =>
                   val v = tree.fromPyTree(targetHere)
-                  targetOut = TensorTree.tensor[EmptyTuple, Float32]
-                    .toPyTree(statement.distribution.logProb(v).asFloat)
+                  targetOut = logDensity(statement, v)
                   v
             case _ =>
               if !foundUnknown then
@@ -213,11 +207,11 @@ private[witdraw] abstract class SiteBySite[A](protected val outer: ProbContext):
       * pytree, or none.
       */
     def output(result: py.Any): py.Dynamic =
-      val w = if weighs then TensorTree.tensor[EmptyTuple, Float32].toPyTree(logW) else py.None
+      val w = if weighs then logW else py.None
       py.Dynamic.global.tuple(Seq(w, targetOut, result, bounds, observedValue).toPythonCopy)
 
 /** A runner that runs all entries at once, under vmap: the items of a
-  * [[Plate]], or the values of the site that [[witdraw.marginal.sumOut]] sums out. The code
+  * [[Plate]], or the values of the site that [[witdraw.marginal.SumOut]] sums out. The code
   * of an entry sees an [[ItemContext]].
   */
 private[witdraw] trait Vmapped[A] extends SiteBySite[A]:
@@ -226,7 +220,7 @@ private[witdraw] trait Vmapped[A] extends SiteBySite[A]:
   protected def entries: py.Dynamic
 
   /** Whether each entry has a value of its own for every site, along the
-    * leading axis, and draws independently, or the entries share them.
+    * leading axis, or the entries share them.
     */
   protected def perEntry: Boolean
 
@@ -243,29 +237,23 @@ private[witdraw] trait Vmapped[A] extends SiteBySite[A]:
     var firstUnknown: Option[Unknown] = scala.None
 
     val tuple = py.Dynamic.global.tuple
-    val size = Jax.jax.tree_util.tree_leaves(entries).bracketAccess(0).shape.bracketAccess(0)
-    val inputs = tuple(
-      Seq(entries, Jax.jnp.arange(size), tuple(fixedSites.map(fixed).toPythonCopy), targetData).toPythonCopy
-    )
+    val inputs = tuple(Seq(entries, tuple(fixedSites.map(fixed).toPythonCopy), targetData).toPythonCopy)
     val shared: py.Any = if perEntry then 0 else py.None
-    val inAxes = tuple(Seq(tuple(Seq[py.Any](0, 0, shared, shared).toPythonCopy)).toPythonCopy)
+    val inAxes = tuple(Seq(tuple(Seq[py.Any](0, shared, shared).toPythonCopy)).toPythonCopy)
 
     val perRun = (input: Jax.PyDynamic) =>
       OnError.traceStack:
         val entry = input.bracketAccess(0)
-        val index = TensorTree.tensor[EmptyTuple, Int32].fromPyTree(input.bracketAccess(1))
         val run = EntryRun(
           entry,
-          Option.when(perEntry)(index),
           fixedSites,
-          input.bracketAccess(2),
+          input.bracketAccess(1),
           target,
-          input.bracketAccess(3),
+          input.bracketAccess(2),
           u => if firstUnknown.isEmpty then firstUnknown = Some(u)
         )
-        val context = new Handler(outer) with ItemContext:
+        val context = new ItemContext:
           def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] = run.sample(statement)
-          override def ask[R](query: Query[R]): R = run.ask(query)
         val result = code(entry)(using context)
         run.output(resultTree.map(_.toPyTree(result)).getOrElse(py.None))
 
@@ -317,8 +305,8 @@ private[witdraw] object SiteBySite:
   ): Support[T, V] =
     withBounds(support, bounds, tree).getOrElse:
       support match
-        case s @ (Support.Simplex() | Support.Ordered() | Support.CorrelationMatrix()) => s
-        case _                                                                        => Support.Unknown()
+        case s @ (Support.Simplex() | Support.Ordered() | Support.CorrelationMatrix() | Support.Rowwise(Support.Simplex())) => s
+        case _ => Support.Unknown()
 
   /** The first entry along the leading axis of every leaf of a pytree. */
   lazy val first: py.Dynamic =

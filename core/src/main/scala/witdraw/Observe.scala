@@ -29,20 +29,10 @@ def observe[A](observations: Observation[?, ?]*)(model: ProbProg[A])(using
         statement.copy(value = Some(value.asInstanceOf[Tensor[T, V]]))
   )(model)
 
-/** Whether a handler outside fixes the value of `site`, e.g. observes it, so
-  * that the site is not free: [[observe]] and the parameters of a [[witdraw.inference.Latent]]
-  * fix values. A transformation that treats free sites differently asks it,
-  * e.g. [[witdraw.marginal.marginalize]], which sums out only free sites. A handler of your
-  * own that fixes values should answer it.
-  */
-final case class Fixed(site: SiteDef[?, ?]) extends Query[Boolean]:
-  def default = false
-
 /** Runs `model`, and changes the statement of each site in `sites` with
-  * `change`, which fixes its value, e.g. to observe it, before passing it on:
-  * to [[Fixed]], it answers yes for these sites. `what` and `handler`
-  * name the change and the handler in errors: it is an error to give a site
-  * twice, to give a site the model never samples, or to run a model that
+  * `change`, which fixes its value, e.g. to observe it, before passing it on.
+  * `what` and `handler` name the change and the handler in errors: it is an
+  * error to give a site twice, to give a site the model never samples, or to run a model that
   * samples a site more than once.
   */
 private[witdraw] def intercept[A, X](
@@ -60,7 +50,7 @@ private[witdraw] def intercept[A, X](
   val sampled = mutable.LinkedHashSet.empty[SiteDef[?, ?]]
 
   val result = model(using
-    new Handler(outer):
+    new ProbContext:
       def sample[T <: Tuple, V](
           statement: SampleStatement[T, V]
       ): Tensor[T, V] =
@@ -69,10 +59,6 @@ private[witdraw] def intercept[A, X](
         bySite.get(site) match
           case None    => outer.sample(statement)
           case Some(x) => outer.sample(change[T, V](statement, x))
-
-      override def ask[R](query: Query[R]): R = query match
-        case Fixed(site) if bySite.contains(site) => true
-        case _                                    => outer.ask(query)
   )
 
   for site <- bySite.keys if !sampled.contains(site) do

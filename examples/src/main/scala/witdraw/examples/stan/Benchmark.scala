@@ -2,7 +2,8 @@ package witdraw.examples.stan
 
 import dimwit.*
 import witdraw.*
-import witdraw.inference.{Latent, NUTS, NUTSInfo, NUTSState, SamplingAlgorithm}
+import witdraw.inference.{Latent, ModelResult, NUTS, NUTSInfo, NUTSState, SamplingAlgorithm}
+import witdraw.marginal.sampleLast
 
 /** Runs WitDraw's NUTS on one of the Stan examples, for the comparison with
   * CmdStan driven by `examples/benchmark/bench.py`.
@@ -61,10 +62,10 @@ object Benchmark:
     val adapt = stepSize == "adapt"
 
     /** Samples `latent` from `start` and writes the draws and timings. */
-    def bench(latent: Latent, setupStart: Long)(
+    def bench[A](latent: Latent, setupStart: Long)(
         start: latent.Params,
-        columns: Seq[(String, latent.Result => Float)]
-    ): Unit =
+        columns: Seq[(String, A => Float)]
+    )(using results: ModelResult[latent.Params, A]): Unit =
       val tSetup = System.nanoTime()
       type Sampler = SamplingAlgorithm[latent.Params, NUTSState[latent.Params], NUTSInfo]
 
@@ -90,7 +91,7 @@ object Benchmark:
       // quoted, since names like gamma[1,2] contain commas
       val header = columns.map((name, _) => s"\"$name\"").mkString(",")
       val rows = kept.map: (p, _) =>
-        val r = latent.result(p)
+        val r = results.result(p, Key(9L))
         columns.map((_, f) => f(r).toString).mkString(",")
       os.write.over(
         out / s"witdraw_${model}_draws.csv",
@@ -140,12 +141,15 @@ object Benchmark:
         val k = data("K").num.toInt
         val y = Tensor1(Axis[Data]).fromArray(floats(data("y")))
         val l = mixture.latent(y, k)
+        def params(using ProbContext): MixtureParams =
+          val r = sampleLast(mixture.point.Z)(mixture.observed(y, k))
+          (theta = r.theta, mu = r.mu, sigma = r.sigma)
         bench(l, t0)(
           l.init,
-          vector[l.Result]("theta", k)(_.theta.toArray) ++
-            vector[l.Result]("mu", k)(_.mu.toArray) ++
-            vector[l.Result]("sigma", k)(_.sigma.toArray)
-        )
+          vector[MixtureParams]("theta", k)(_.theta.toArray) ++
+            vector[MixtureParams]("mu", k)(_.mu.toArray) ++
+            vector[MixtureParams]("sigma", k)(_.sigma.toArray)
+        )(using l.resultOf(params))
 
       case "hmm" =>
         import HMM.*

@@ -32,8 +32,8 @@ trait LatentDim derives Label
   * }}}
   *
   * The latent sites are laid out in the parameters by a [[ParamLayout]].
-  * Sites summed out with [[witdraw.marginal.marginalize]] are not latent sites: the model
-  * itself sums them out.
+  * Sites summed out with [[witdraw.marginal.marginalize]] are not latent sites, as the
+  * program no longer samples them.
   */
 sealed abstract class Latent private (
     model: ProbProg[Any],
@@ -72,7 +72,9 @@ sealed abstract class Latent private (
   object Params:
     given TensorTree[Params] = TensorTree.tensor[Tuple1[LatentDim], Float32]
     given TreeOf[Params, Float32] = TreeOf.tensor[Tuple1[LatentDim], Float32]
-    given ModelResult[Params, Result] = result(_, _)
+    given ModelResult[Params, Result] = (p, _) => result(p)
+    given ResultOf[Params] with
+      def resultOf[A: TensorTree](program: ProbProg[A]) = Latent.this.resultOf(program)
 
   private given TensorTree[Result] = resultTree.asInstanceOf[TensorTree[Result]]
 
@@ -97,21 +99,49 @@ sealed abstract class Latent private (
     * type as a forward run of the model, e.g. a prior sample, so prior and
     * posterior samples are read the same way.
     *
-    * Sites summed out with [[witdraw.marginal.marginalize]] are drawn from their posterior given
-    * the parameters, with `key`, so the result of a draw of a chain is a draw
-    * of the joint posterior; `chain.samples` gives every draw a key of its
-    * own. Nothing else is drawn.
+    * Nothing is drawn, as every site has a value. For a program with other
+    * sites, use [[resultOf]].
     */
-  def result(params: Params, key: Random.Key): Result = compiledResult(params, key)
+  def result(params: Params): Result = compiledResult(params)
 
-  /** The model's result at `params`, with the sites summed out drawn with a
-    * fixed key: the same draw for the same parameters.
+  /** The results of another program than the model, with the latent sites set
+    * to their values at the parameters, and the program's other sites drawn:
+    * e.g. a site summed out for inference, see [[witdraw.marginal.sampleLast]], or new data,
+    * from the model without its observations:
+    * {{{
+    * val withZ = latent.resultOf(sampleLast(Z)(observe(Y := yData)(model)))
+    * withZ.result(MAP(latent), key).z
+    * summary(chains)(using withZ)(s => (mu = s.mu, z = s.z.asFloat32))
+    * }}}
+    * For the draws of a chain, see [[Chain.samplesOf]].
+    *
+    * It is an error if the program does not sample a latent site, or if it
+    * draws a site before one that has a value, e.g. an observed one: drawn
+    * from its distribution given the sites before it, it would ignore that
+    * value, and would not be a draw from the posterior.
     */
-  def result(params: Params): Result = result(params, Random.Key(0))
+  def resultOf[A: TensorTree](program: ProbProg[A]): ModelResult[Params, A] =
+    // a run that is not compiled, which also initialises the objects that the
+    // program uses, see ForwardSampler.sample
+    val entries = traceOf(layout.substitute(layout.initial)(program)).entries
+    for site <- sites if !entries.exists(_.site == site) do
+      throw IllegalArgumentException(
+        s"Site '${site.name}' is a latent site, but the program never samples it. " +
+          s"Sites of the program: ${entries.map(_.site.name).mkString(", ")}."
+      )
+    val fromFirstDrawn = entries.dropWhile(_.fixed)
+    for drawn <- fromFirstDrawn.headOption; later <- fromFirstDrawn.find(_.fixed) do
+      throw IllegalArgumentException(
+        s"Site '${drawn.site.name}' would be drawn without regard to '${later.site.name}', which has a value and is " +
+          s"sampled after it. To draw '${drawn.site.name}' given the other sites, sum it out for inference, and " +
+          s"read the results of sampleLast(${drawn.site.name})(...); otherwise sample it after '${later.site.name}'."
+      )
+    val compiled = jit((p: Flat, k: Random.Key) => ForwardSampler.run(k)(layout.substitute(p)(program))._1)
+    (p, k) => compiled(p, k)
 
   /** The model's result at the parameters, compiled once. */
-  private val compiledResult: (Flat, Random.Key) => Result =
-    jit((p: Flat, k: Random.Key) => ForwardSampler.run(k)(at(p))._1.asInstanceOf[Result])
+  private val compiledResult: Flat => Result =
+    jit((p: Flat) => ForwardSampler.run(Random.Key(0))(at(p))._1.asInstanceOf[Result])
 
   /** The log-density of the model at `params`, without and with the
     * log-Jacobian of the bijectors.

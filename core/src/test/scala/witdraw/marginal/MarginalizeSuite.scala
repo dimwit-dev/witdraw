@@ -32,7 +32,10 @@ class MarginalizeSuite extends munit.FunSuite:
     val x = X ~ normal(mu + z.asFloat32)
     (mu = mu, z = z, x = x)
 
-  lazy val latent = Latent.discover(marginalize(Z)(observe(X := xs)(model)))
+  def posterior(using ProbContext) = observe(X := xs)(model)
+
+  lazy val latent = Latent.discover(marginalize(Z)(posterior))
+  lazy val withZ = latent.resultOf(sampleLast(Z)(posterior))
 
   def logSumExp(ls: Seq[Double]): Double =
     val m = ls.max
@@ -62,34 +65,51 @@ class MarginalizeSuite extends munit.FunSuite:
       assertEqualsDouble(l.logDensity(p).item.toDouble, byHand(mu), 1e-3)
       assertEqualsDouble(l.modelLogDensity(p).item.toDouble, byHand(mu), 1e-3)
 
-  test("the result holds draws of the site from its posterior given the parameters, one per key"):
+  test("sampleLast draws the site from its posterior given the parameters"):
     val n = 400
     val p = latent.initWith(Mu := Tensor0(0.4f))
-    val zs = Random.Key(7).split(n).map(k => latent.result(p, k).z.item)
+    val zs = Random.Key(7).split(n).map(k => withZ.result(p, k).z.item)
     val counts = zs.groupMapReduce(identity)(_ => 1)(_ + _)
     posteriorByHand(0.4f).zipWithIndex.foreach: (prob, z) =>
       assertEqualsDouble(counts.getOrElse(z, 0).toDouble / n, prob, 0.07, s"z = $z")
 
-  test("without a key, the result draws the site with a fixed key"):
-    val p = latent.initWith(Mu := Tensor0(0.4f))
-    assertEquals(Seq.fill(5)(latent.result(p).z.item).distinct.size, 1)
+  test("sampleLast keeps the joint distribution"):
+    for z <- 0 to 2 do
+      val at = Seq(Mu := Tensor0(0.4f), X := xs, Z := Tensor0(z))
+      assertEqualsFloat(
+        ModelScorer.run(observe(at*)(sampleLast(Z)(model))).item,
+        ModelScorer.run(observe(at*)(model)).item,
+        1e-4f
+      )
+    // a value that z cannot have
+    val impossible = ModelScorer.run(observe(Mu := Tensor0(0.4f), X := xs, Z := Tensor0(3))(sampleLast(Z)(model)))
+    assertEquals(impossible.item, Float.NegativeInfinity)
 
-  test("when scoring, nothing is drawn: the result holds the site's most probable value"):
-    for mu <- Seq(-2f, 0.4f, 3f) do
-      val (r, _) = ModelScorer.runWithResult(observe(Mu := Tensor0(mu), X := xs)(marginalize(Z)(model)))
-      val mode = posteriorByHand(mu).zipWithIndex.maxBy(_._1)._2
-      assertEquals(r.z.item, mode, s"mu = $mu")
-
-  test("the samples of a chain draw the site with a key of their own for each draw"):
+  test("samplesOf draws the site with a key of its own for each draw"):
     // a chain that stays at one position: its draws of z follow the posterior there
     val n = 400
     val p = latent.initWith(Mu := Tensor0(0.4f))
     val chain = inference.Chain(Seq.fill(n)(p -> ()), Random.Key(8))
-    val counts = chain.samples.map(_.z.item).groupMapReduce(identity)(_ => 1)(_ + _)
+    val samples = chain.samplesOf(Random.Key(9), sampleLast(Z)(posterior))
+    val counts = samples.map(_.z.item).groupMapReduce(identity)(_ => 1)(_ + _)
     posteriorByHand(0.4f).zipWithIndex.foreach: (prob, z) =>
       assertEqualsDouble(counts.getOrElse(z, 0).toDouble / n, prob, 0.07, s"z = $z")
-    // and the same chain gives the same samples
-    assertEquals(chain.samples.map(_.z.item), chain.samples.map(_.z.item))
+    // the parameters are those of the draws, and the data are the data
+    assertEqualsFloat(samples.head.mu.item, 0.4f, 1e-5f)
+    assertEquals(samples.head.x.toArray.toSeq, xs.toArray.toSeq)
+
+  test("samplesOf the model without its observations draws new data"):
+    val p = latent.initWith(Mu := Tensor0(30f))
+    val chain = inference.Chain(Seq.fill(20)(p -> ()), Random.Key(8))
+    val samples = chain.samplesOf(Random.Key(9), model)
+    assert(samples.forall(s => math.abs(s.x.mean.item - 31f) < 4f))
+    assertEquals(samples.map(_.x.toArray.toSeq).distinct.size, 20)
+
+  test("a program that would ignore an observation, or lacks a latent site, is an error"):
+    val ignores = intercept[IllegalArgumentException](latent.resultOf(posterior))
+    assert(ignores.getMessage.contains("'Z' would be drawn without regard to 'X'"), ignores.getMessage)
+    val lacks = intercept[IllegalArgumentException](latent.resultOf(Z ~ DiscreteUniform(0, 3)))
+    assert(lacks.getMessage.contains("never samples it"), lacks.getMessage)
 
   test("several sites are summed out over all combinations of their values"):
     def twoSites(using ProbContext) =
@@ -107,10 +127,17 @@ class MarginalizeSuite extends munit.FunSuite:
     val logPrior = Normal(Tensor0(0f), Tensor0(1f)).logProb(Tensor0(0.2f)).asFloat.item
     // compiled as a whole, which is quicker than operation by operation
     assertEqualsDouble(jit(both.modelLogDensity)(p).item.toDouble, logPrior + logSumExp(terms), 1e-3)
+    // and sampled last, one after the other, they keep the joint distribution
+    val at = Seq(Mu := Tensor0(0.2f), X := xs, Z := Tensor0(1), B := Tensor0(true))
+    assertEqualsFloat(
+      ModelScorer.run(observe(at*)(sampleLast(Z, B)(twoSites))).item,
+      ModelScorer.run(observe(at*)(twoSites)).item,
+      1e-4f
+    )
 
   test("a forward run draws from the model: the site summed out, then the others given it"):
     // compiled once: otherwise every run dispatches each operation on its own
-    val run = jit((k: Random.Key) => ForwardSampler.run(k)(marginalize(Z)(model)))
+    val run = jit((k: Random.Key) => ForwardSampler.run(k)(sampleLast(Z)(model)))
     val runs = (0 until 150).map(i => run(Random.Key(i)))
     val counts = runs.groupMapReduce(_.z.item)(_ => 1)(_ + _)
     for z <- 0 to 2 do assertEqualsDouble(counts.getOrElse(z, 0) / 150.0, 1.0 / 3, 0.12, s"z = $z")
@@ -118,22 +145,15 @@ class MarginalizeSuite extends munit.FunSuite:
     val err = runs.map(r => math.abs((r.x.mean - r.mu).item - r.z.item)).sum / runs.size
     assert(err < 0.6, s"mean distance of z from mean(x) - mu: $err")
 
-  test("summing out a site observed inside the block is an error"):
+  test("summing out an observed site is an error"):
     val error = intercept[IllegalArgumentException]:
       Latent.discover(marginalize(Z)(observe(X := xs, Z := Tensor0(1))(model)))
-    assert(error.getMessage.contains("observe it outside the block"), error.getMessage)
+    assert(error.getMessage.contains("its value is fixed in the program"), error.getMessage)
 
-  test("a site summed out can be observed from outside: then it is observed"):
-    val conditioned = Latent.discover(observe(Z := Tensor0(1))(marginalize(Z)(observe(X := xs)(model))))
-    assertEquals(conditioned.sites.map(_.name), Seq("Mu"))
-    val plain = Latent.discover(observe(X := xs, Z := Tensor0(1))(model))
-    val p = conditioned.initWith(Mu := Tensor0(0.4f))
-    assertEqualsDouble(
-      conditioned.logDensity(p).item.toDouble,
-      plain.logDensity(plain.initWith(Mu := Tensor0(0.4f))).item.toDouble,
-      1e-5
-    )
-    assertEquals(conditioned.result(p).z.item, 1)
+  test("a site summed out is no longer in the program, so observing it is an error"):
+    val error = intercept[IllegalArgumentException]:
+      Latent.discover(observe(Z := Tensor0(1))(marginalize(Z)(posterior)))
+    assert(error.getMessage.contains("never samples it"), error.getMessage)
 
   test("summing out a site whose values cannot be listed is an error"):
     object Count extends Site[Tensor0[Int32]]
@@ -204,6 +224,7 @@ class MarginalizeSuite extends munit.FunSuite:
   def mixObserved(using ProbContext) = observe(mix.point.Y := yData)(mix(yData.shape(Axis[Data])))
 
   lazy val mixLatent = Latent.discover(marginalize(mix.point.Z)(mixObserved))
+  lazy val mixWithZ = mixLatent.resultOf(sampleLast(mix.point.Z)(mixObserved))
 
   test("in a plate, the site is summed out in every item: the log-density is the mixture by hand"):
     assertEquals(mixLatent.sites.map(_.name), Seq("mix.Locs"))
@@ -211,31 +232,128 @@ class MarginalizeSuite extends munit.FunSuite:
       val p = mixLatent.initWith(mix.Locs := Tensor1(Axis[Comp]).fromArray(locs))
       assertEqualsDouble(mixLatent.logDensity(p).item.toDouble, mixByHand(locs), 1e-3)
 
-  test("in a plate, the result holds each item's value"):
+  test("in a plate, sampleLast draws each item's value"):
     val p = mixLatent.initWith(mix.Locs := Tensor1(Axis[Comp]).fromArray(Array(-5f, 0f, 5f)))
     // the components are far apart: each point's label is all but certain
-    assertEquals(mixLatent.result(p).z.toArray.toSeq, Seq(0, 0, 1, 1, 1, 2, 2, 2, 2))
+    assertEquals(mixWithZ.result(p, Random.Key(0)).z.toArray.toSeq, Seq(0, 0, 1, 1, 1, 2, 2, 2, 2))
 
   test("in a plate, each item draws the site with a key of its own"):
     // the components are close: each point's label is uncertain, and the
     // labels of the items are drawn independently
     val p = mixLatent.initWith(mix.Locs := Tensor1(Axis[Comp]).fromArray(Array(0f, 0.01f, 0.02f)))
-    val zs = Random.Key(9).split(20).flatMap(k => mixLatent.result(p, k).z.toArray.toSeq)
+    val zs = Random.Key(9).split(20).flatMap(k => mixWithZ.result(p, k).z.toArray.toSeq)
     val perItem = zs.grouped(9).toSeq.transpose
     // not all items agree in a draw, and each item varies over draws
     assert(zs.grouped(9).exists(_.distinct.size > 1), zs)
     assert(perItem.forall(_.distinct.size > 1), perItem)
 
-  test("in a plate, a site summed out can be observed from outside"):
-    val labels = Tensor1(Axis[Data]).fromArray(Array(0, 0, 1, 1, 1, 2, 2, 2, 2))
-    val conditioned = Latent.discover(observe(mix.point.Z := labels)(marginalize(mix.point.Z)(mixObserved)))
-    val plain = Latent.discover(observe(mix.point.Z := labels)(mixObserved))
-    val locs = mix.Locs := Tensor1(Axis[Comp]).fromArray(Array(-4.5f, 0.5f, 4f))
+  test("in a plate, sampleLast keeps the joint distribution"):
+    val at = Seq(
+      mix.Locs := Tensor1(Axis[Comp]).fromArray(Array(-4.5f, 0.5f, 4f)),
+      mix.point.Z := Tensor1(Axis[Data]).fromArray(Array(0, 0, 1, 1, 2, 2, 2, 1, 2))
+    )
     assertEqualsFloat(
-      conditioned.logDensity(conditioned.initWith(locs)).item,
-      plain.logDensity(plain.initWith(locs)).item,
+      ModelScorer.run(observe(at*)(sampleLast(mix.point.Z)(mixObserved))).item,
+      ModelScorer.run(observe(at*)(mixObserved)).item,
+      1e-3f
+    )
+
+  test("in a plate, a site after the one summed out can be latent, and the log-density is the integral's"):
+    // y | x, z with x latent in every item: p(x, y) = sum_z p(z) p(x | z) p(y | x, z)
+    object two extends Model:
+      object point extends Plate[Data], Model:
+        object Z extends Site[Tensor0[Bool]]
+        object U extends Site[Tensor0[Float32]]
+        object Y extends Site[Tensor0[Float32]]
+        def apply()(using ItemContext) =
+          val z = Z ~ Bernoulli(Prob(Tensor0(0.3f)))
+          val m = where(z, Tensor0(2f), Tensor0(-1f))
+          val u = U ~ Normal(m, Tensor0(1f))
+          (z = z, u = u, y = Y ~ Normal(u * m, Tensor0(0.5f)))
+      def apply(n: Int)(using ProbContext) = point.repeat(Axis[Data] -> n)(point())
+    val (us, ys) = (Array(0.3f, -1.2f, 2.1f), Array(0.5f, 1.4f, 3f))
+    def v(xs: Array[Float]) = Tensor1(Axis[Data]).fromArray(xs)
+    def logNormal(x: Double, m: Double, s: Double) =
+      -0.5 * math.pow((x - m) / s, 2) - math.log(s) - 0.5 * math.log(2 * math.Pi)
+    val byHand = us.zip(ys).map((u, y) =>
+      logSumExp(Seq((0.3, 2.0), (0.7, -1.0)).map((p, m) => math.log(p) + logNormal(u, m, 1) + logNormal(y, u * m, 0.5)))
+    ).sum
+    val l = Latent.discover(marginalize(two.point.Z)(observe(two.point.Y := v(ys))(two(3))))
+    assertEquals(l.sites.map(_.name), Seq("two.point.U"))
+    assertEqualsDouble(l.logDensity(l.initWith(two.point.U := v(us))).item.toDouble, byHand, 1e-3)
+
+  test("in a plate, two sites of an item are summed out over all combinations"):
+    object pairs extends Model:
+      object point extends Plate[Data], Model:
+        object A extends Site[Tensor0[Int32]]
+        object C extends Site[Tensor0[Int32]]
+        object Y extends Site[Tensor0[Float32]]
+        def apply()(using ItemContext) =
+          val a = A ~ DiscreteUniform(0, 2)
+          val c = C ~ DiscreteUniform(Tensor0(1), Tensor0(4))
+          (a = a, c = c, y = Y ~ Normal(a.asFloat32 * Tensor0(3f) + c.asFloat32, Tensor0(1f)))
+      def apply(n: Int)(using ProbContext) = point.repeat(Axis[Data] -> n)(point())
+    import pairs.point
+    val ys = Array(0.3f, 4.4f, 6f)
+    val y = point.Y := Tensor1(Axis[Data]).fromArray(ys)
+    val byHand = ys.map(y =>
+      logSumExp(
+        for a <- 0 to 1; c <- 1 to 3
+        yield -math.log(6) - 0.5 * math.pow(y - 3 * a - c, 2) - 0.5 * math.log(2 * math.Pi)
+      )
+    ).sum
+    assertEqualsDouble(ModelScorer.run(marginalize(point.A, point.C)(observe(y)(pairs(3)))).item.toDouble, byHand, 1e-3)
+    val at = Seq(
+      point.A := Tensor1(Axis[Data]).fromArray(Array(0, 1, 1)),
+      point.C := Tensor1(Axis[Data]).fromArray(Array(3, 1, 2))
+    )
+    assertEqualsFloat(
+      ModelScorer.run(observe(at*)(sampleLast(point.A, point.C)(observe(y)(pairs(3))))).item,
+      ModelScorer.run(observe((y +: at)*)(pairs(3))).item,
       1e-4f
     )
+
+  /** Two plates, each with a label per item, and a site after them, of which
+    * the first gives its labels away if `leaks`.
+    */
+  object plates extends Model:
+    object W extends Site[Tensor0[Float32]]
+    object left extends Plate[Data], Model:
+      object Z extends Site[Tensor0[Int32]]
+      object Y extends Site[Tensor0[Float32]]
+      def apply()(using ItemContext) =
+        val z = Z ~ DiscreteUniform(0, 2)
+        (z = z, y = Y ~ Normal(z.asFloat32, Tensor0(1f)))
+    object right extends Plate[N], Model:
+      object Z extends Site[Tensor0[Int32]]
+      object Y extends Site[Tensor0[Float32]]
+      def apply()(using ItemContext) =
+        val z = Z ~ DiscreteUniform(0, 3)
+        (z = z, y = Y ~ Normal(z.asFloat32, Tensor0(1f)))
+    def apply(leaks: Boolean)(using ProbContext) =
+      val l = left.repeat(Axis[Data] -> 2)(left())
+      val r = right.repeat(Axis[N] -> 3)(right())
+      val w = W ~ Normal(if leaks then l.z.asFloat32.sum else l.y.sum, Tensor0(1f))
+      (l = l.z, r = r.z, w = w)
+
+  def platesObserved(leaks: Boolean)(using ProbContext) =
+    observe(
+      plates.left.Y := Tensor1(Axis[Data]).fromArray(Array(0.2f, 1.1f)),
+      plates.right.Y := Tensor1(Axis[N]).fromArray(Array(0.4f, 2.2f, 1f)),
+      plates.W := Tensor0(1.5f)
+    )(plates(leaks))
+
+  test("sites of several plates are summed out, with sites after them that do not depend on them"):
+    def logNormal(x: Double, m: Double) = -0.5 * (x - m) * (x - m) - 0.5 * math.log(2 * math.Pi)
+    def item(y: Double, n: Int) = logSumExp((0 until n).map(z => -math.log(n) + logNormal(y, z)))
+    val byHand = item(0.2, 2) + item(1.1, 2) + item(0.4, 3) + item(2.2, 3) + item(1, 3) + logNormal(1.5, 1.3)
+    val lp = ModelScorer.run(marginalize(plates.left.Z, plates.right.Z)(platesObserved(leaks = false)))
+    assertEqualsDouble(lp.item.toDouble, byHand, 1e-3)
+
+  test("in a plate, a site outside that depends on the one summed out is an error"):
+    val error = intercept[IllegalArgumentException]:
+      ModelScorer.run(marginalize(plates.left.Z, plates.right.Z)(platesObserved(leaks = true)))
+    assert(error.getMessage.contains("'plates.W' depends on 'plates.left.Z'"), error.getMessage)
 
   test("in a plate, NUTS samples the marginal model"):
     val (warmupKey, sampleKey) = Random.Key(5).split2()
@@ -244,10 +362,11 @@ class MarginalizeSuite extends munit.FunSuite:
     val chain = adapted.sample(sampleKey, 300)
     println(f"mixture with labels summed out, NUTS 300 + 300 steps: ${(System.nanoTime() - t0) / 1e9}%.1f s, " +
       s"divergences ${chain.numDivergent}")
-    val means = chain.samples.map(_.locs.toArray).transpose.map(xs => xs.sum / xs.size)
+    val samples = chain.samplesOf(Random.Key(6), sampleLast(mix.point.Z)(mixObserved))
+    val means = samples.map(_.locs.toArray).transpose.map(xs => xs.sum / xs.size)
     means.zip(Array(-5f, 0f, 5f)).foreach((m, t) => assertEqualsFloat(m, t, 0.8f))
 
   test("a site of a plate the model never repeats is an error"):
     val error = intercept[IllegalArgumentException]:
       Latent.discover(marginalize(mix.point.Z)(Mu ~ Normal(0f, 1f)))
-    assert(error.getMessage.contains("never repeats its plate"), error.getMessage)
+    assert(error.getMessage.contains("never samples it"), error.getMessage)

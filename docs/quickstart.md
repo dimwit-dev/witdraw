@@ -163,11 +163,11 @@ Here we simply print out the individual values:
 
 ```scala
 println(s"alpha:   ${prior.alpha}")
-// alpha:   [ -1.2888534 -20.063835    1.7018878   8.478633   13.604801 ]
+// alpha:   [ 4.948294 18.574047 -5.672782  6.840137  9.571087]
 println(s"sigma:   ${prior.sigma}")
-// sigma:   [ 0.3119948 23.80437   23.602917   4.175702   3.3923845]
+// sigma:   [73.69982    2.843451   2.526843  11.84536    2.9637825]
 println(s"mean(y): ${prior.y.mean(Axis[Sample])}")
-// mean(y): [ -0.7279596 -20.11342     4.23697     8.003561   10.502124 ]
+// mean(y): [ 2.619821 18.299488 -4.965542  7.626655 10.114851]
 ```
 
 The spread of these draws shows how vague our priors are. The values of $y$ on their own are draws from the
@@ -194,7 +194,7 @@ val fixed = withFixedSigma.stacked
 println(s"sigma:   ${fixed.sigma}")
 // sigma:   [1. 1. 1. 1. 1.]
 println(s"mean(y): ${fixed.y.mean(Axis[Sample])}")
-// mean(y): [-11.50936    -9.891749  -20.207754  -23.35921   -13.3631735]
+// mean(y): [  3.4111109  -0.966259   21.99035     0.0675132 -10.585039 ]
 ```
 
 These are draws from the conditional distribution
@@ -257,7 +257,7 @@ val logDensity = ModelScorer.run:
     regression.Sigma := sigmaTrue
   ):
     regression(xData)
-// logDensity: Tensor[EmptyTuple, Float32] = -126.21025
+// logDensity: Tensor[EmptyTuple, Float32] = -122.983185
 ```
 
 
@@ -312,9 +312,9 @@ $\beta = 0$, $\sigma = 1$, which explain the data much worse:
 
 ```scala
 logJoint(0.5f, Array(-1.5f, 2.0f), 0.8f)
-// res6: Tensor[EmptyTuple, Float32] = -126.21025
+// res6: Tensor[EmptyTuple, Float32] = -122.983185
 logJoint(0f, Array(0f, 0f), 1f)
-// res7: Tensor[EmptyTuple, Float32] = -454.9481
+// res7: Tensor[EmptyTuple, Float32] = -446.39737
 ```
 
 ### Finding the parameters: `Latent`
@@ -380,7 +380,7 @@ e.g. the posterior mean of $\beta$, $\frac{1}{S}\sum_s \beta^{(s)}$:
 
 ```scala
 posterior.beta.mean(Axis[Draw])
-// res9: Tensor[Tuple1[Feature], Float32] = [-1.5932088  1.8801036]
+// res9: Tensor[Tuple1[Feature], Float32] = [-1.4950398  1.9781525]
 ```
 
 ### Checking the result
@@ -398,10 +398,10 @@ back to below.
 ```scala
 println(summary(Seq(nutsChain))(s => (alpha = s.alpha, beta = s.beta, sigma = s.sigma)))
 // parameter      mean        sd    hdi 3%   hdi 97%   rhat     ess
-// alpha         0.622     0.074     0.481     0.761  1.001    2225
-// beta[0]      -1.593     0.081    -1.746    -1.441  1.000    2502
-// beta[1]       1.880     0.079     1.720     2.019  1.000    2294
-// sigma         0.755     0.055     0.659     0.861  1.000    2215
+// alpha         0.408     0.074     0.259     0.544  1.000    2430
+// beta[0]      -1.495     0.080    -1.652    -1.351  1.000    2418
+// beta[1]       1.978     0.075     1.832     2.112  1.000    2129
+// sigma         0.743     0.055     0.643     0.843  1.000    1866
 println(s"true values: alpha $alphaTrue, beta $betaTrue, sigma $sigmaTrue")
 // true values: alpha 0.5, beta [-1.5  2. ], sigma 0.8
 ```
@@ -418,7 +418,7 @@ run has no divergent transitions and a reasonably high acceptance rate:
 val divergences = nutsChain.numDivergent
 // divergences: Int = 0
 val meanAcceptance = nutsChain.infos.map(_.acceptanceRate).sum / nutsChain.size
-// meanAcceptance: Double = 0.9314999646544456
+// meanAcceptance: Double = 0.910608547002077
 ```
 
 ### Running several chains
@@ -457,10 +457,10 @@ how many independent draws the correlated draws of the chains are worth:
 ```scala
 println(summary(chains)(s => (alpha = s.alpha, beta = s.beta, sigma = s.sigma)))
 // parameter      mean        sd    hdi 3%   hdi 97%   rhat     ess
-// alpha         0.621     0.076     0.482     0.768  1.001    4384
-// beta[0]      -1.590     0.080    -1.742    -1.439  1.000    4382
-// beta[1]       1.880     0.078     1.735     2.024  0.999    5072
-// sigma         0.757     0.054     0.659     0.858  1.000    3996
+// alpha         0.408     0.074     0.271     0.550  1.000    4308
+// beta[0]      -1.496     0.080    -1.648    -1.347  1.000    4029
+// beta[1]       1.982     0.078     1.837     2.133  0.999    4853
+// sigma         0.744     0.054     0.637     0.838  0.999    3926
 ```
 
 ## More questions the posterior distribution can answer
@@ -510,9 +510,9 @@ val replicatedSd = replicated.stacked.y.std(Axis[Sample])
 
 ```scala
 val observedSd = yData.std
-// observedSd: Tensor[EmptyTuple, Float32] = 2.5420456
+// observedSd: Tensor[EmptyTuple, Float32] = 2.5595632
 val pValue = (replicatedSd >! observedSd).asFloat32.mean
-// pValue: Tensor[EmptyTuple, Float32] = 0.52000004
+// pValue: Tensor[EmptyTuple, Float32] = 0.504
 ```
 
 A value close to 0 or 1 would mean that the observed spread is unusual under
@@ -597,10 +597,13 @@ val composedLogDensity = ModelScorer.run:
   import composedRegression.likelihood.Y
   observe(Y := yData, Alpha := alphaTrue, Beta := betaTrue, Sigma := sigmaTrue):
     composedRegression(xData)
-// composedLogDensity: Tensor[EmptyTuple, Float32] = -126.21025
+// composedLogDensity: Tensor[EmptyTuple, Float32] = -122.983185
 
 (logDensity, composedLogDensity)
-// res14: Tuple2[Tensor0[Float32], Tensor0[Float32]] = (-126.21025, -126.21025)
+// res14: Tuple2[Tensor0[Float32], Tensor0[Float32]] = (
+//   -122.983185,
+//   -122.983185
+// )
 ```
 
 As the prior is a model, we can also run it on its own. Here we draw from a prior
@@ -610,19 +613,19 @@ that is tighter on the weights:
 val tightPrior = ForwardSampler.sample(priorKey, 5):
   composedRegression.prior(featureExtent, betaScale = 1f)
 // tightPrior: Seq[NamedTuple[Tuple3["alpha", "beta", "sigma"], Tuple3[Tensor0[Float32], Tensor1[Feature, Float32], Tensor0[Float32]]]] = Vector(
-//   (-1.2888534, [2.0225081 0.0529228], 0.3119948),
-//   (-20.063835, [-0.4250271 -1.4917475], 23.80437),
-//   (1.7018878, [0.38248122 1.6469454 ], 23.602917),
-//   (8.478633, [ 1.1400231 -1.4514439], 4.175702),
-//   (13.604801, [ 0.44079718 -3.3328636 ], 3.3923845)
+//   (4.948294, [-0.12888534 -0.77307856], 73.69982),
+//   (18.574047, [-2.0063834 -0.0151091], 2.843451),
+//   (-5.672782, [0.17018878 1.0334023 ], 2.526843),
+//   (6.840137, [0.84786326 1.6755056 ], 11.84536),
+//   (9.571087, [1.3604801  0.20139323], 2.9637825)
 // )
 
 tightPrior.stacked.beta
-// res15: Tensor[*:[Draw, Tuple1[Feature]], Float32] = [[ 2.0225081   0.0529228 ]
-//  [-0.4250271  -1.4917475 ]
-//  [ 0.38248122  1.6469454 ]
-//  [ 1.1400231  -1.4514439 ]
-//  [ 0.44079718 -3.3328636 ]]
+// res15: Tensor[*:[Draw, Tuple1[Feature]], Float32] = [[-0.12888534 -0.77307856]
+//  [-2.0063834  -0.0151091 ]
+//  [ 0.17018878  1.0334023 ]
+//  [ 0.84786326  1.6755056 ]
+//  [ 1.3604801   0.20139323]]
 ```
 
 The regression with this prior is `composedRegression(xData, betaScale = 1f)`. The

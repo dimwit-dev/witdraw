@@ -3,6 +3,7 @@ package inference
 
 import dimwit.*
 import dimwit.random.Random
+import dimwit.tensortree.TensorTree
 
 /** The draws of one chain of a sampler, as from [[SamplingAlgorithm.sample]]:
   * a sequence of `(position, info)` pairs.
@@ -57,12 +58,26 @@ final class Chain[P, I](val draws: Seq[(P, I)], resultKey: Random.Key):
   /** The model's result at each draw. To read a quantity over all draws,
     * stack it: `samples.map(_.mu).stacked` is a `Tensor1[Draw, Float32]`.
     *
-    * What the model still draws at a draw, e.g. the sites summed out with
-    * [[witdraw.marginal.marginalize]], it draws with a key of its own for each draw, split from
-    * the chain's: the same chain gives the same samples.
+    * A model with sites summed out, see [[witdraw.marginal.marginalize]], returns nothing;
+    * use [[samplesOf]].
     */
   def samples[A](using model: ModelResult[P, A]): Seq[A] =
     positions.zip(resultKey.split(size)).map(model.result)
+
+  /** The result of `program` at each draw: `program` run with the latent sites
+    * set to their values at the draw. The other sites are drawn, each run
+    * with its own key, split from `key`. For example, the sites summed out for
+    * inference, or data from the posterior predictive distribution:
+    * {{{
+    * chain.samplesOf(key, sampleLast(Z)(observe(Y := yData)(model)))   // a draw of Z each
+    * chain.samplesOf(key, model)                                       // new data Y each
+    * }}}
+    * The program must sample all latent sites, and is checked as in
+    * [[Latent.resultOf]].
+    */
+  def samplesOf[A: TensorTree](key: Random.Key, program: ProbProg[A])(using at: ResultOf[P]): Seq[A] =
+    val model = at.resultOf(program)
+    positions.zip(key.split(size)).map(model.result)
 
   /** What the sampler reported about each draw. */
   def infos: Seq[I] = draws.map(_._2)
@@ -75,11 +90,17 @@ final class Chain[P, I](val draws: Seq[(P, I)], resultKey: Random.Key):
   override def toString: String = s"Chain($size draws)"
 
 /** The model's result at a `P`, e.g. at the parameters of a [[Latent]], whose
-  * model returns an `A`. What the model still draws there, e.g. the sites
-  * summed out with [[witdraw.marginal.marginalize]], it draws with `key`.
+  * model returns an `A`. What is still drawn there, e.g. by the program of
+  * [[Latent.resultOf]], is drawn with `key`.
   */
 trait ModelResult[P, +A]:
   def result(p: P, key: dimwit.random.Random.Key): A
+
+/** The results of any program at a `P`, e.g. at the parameters of a
+  * [[Latent]], see [[Latent.resultOf]].
+  */
+trait ResultOf[P]:
+  def resultOf[A: TensorTree](program: ProbProg[A]): ModelResult[P, A]
 
 /** What a sampler reports about each of its draws, that generic code, such as
   * diagnostics and plots, can use.

@@ -79,7 +79,7 @@ final class Trace(val entries: Seq[TraceEntry[?, ?]]) extends SiteValues:
 def withTrace[A](model: ProbProg[A])(using outer: ProbContext): (A, Trace) =
   val entries = mutable.LinkedHashMap.empty[SiteDef[?, ?], TraceEntry[?, ?]]
   val result = model(using
-    new Handler(outer):
+    new ProbContext:
       def sample[T <: Tuple, V](
           statement: SampleStatement[T, V]
       ): Tensor[T, V] =

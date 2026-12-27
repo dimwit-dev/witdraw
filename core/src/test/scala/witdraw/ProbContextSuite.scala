@@ -79,23 +79,6 @@ class ProbContextSuite extends munit.FunSuite:
     val mus: Seq[Tensor0[Float32]] = ForwardSampler.sample(Key(3), 4)(prior.mu)
     assertEquals(mus.size, 4)
 
-  test("ForwardSampler answers Randomness purely: the same key for a site, other keys for other sites"):
-    def keys(using c: ProbContext) =
-      val first = c.ask(Randomness(Mu))
-      val mu = Mu ~ Normal(0f, 10f)
-      (first, c.ask(Randomness(Mu)), c.ask(Randomness(Sigma)), mu)
-    val (a, b, c, _) = ForwardSampler.run(Key(3))(keys)
-    assertEquals(a, b)
-    assertNotEquals(a, c)
-    assertEquals(ModelScorer.runWithResult(observe(Mu := Tensor0(0f))(keys))._1._1, None)
-
-  test("asking for Randomness changes no site's draw"):
-    def asking(using c: ProbContext) =
-      c.ask(Randomness(Sigma))
-      prior
-    val (x, y) = (ForwardSampler.run(Key(4))(asking), ForwardSampler.run(Key(4))(prior))
-    assertEquals((x.mu.item, x.sigma.item), (y.mu.item, y.sigma.item))
-
   test("a model can be stored as a ProbProg value and run later"):
     val stored: ProbProg[Tensor0[Float32]] = model.mu
     assertEquals(
@@ -142,7 +125,7 @@ class ProbContextSuite extends munit.FunSuite:
     val seen = mutable.ListBuffer.empty[String]
     def recordSites[A](block: ProbProg[A])(using outer: ProbContext): A =
       block(using
-        new Handler(outer):
+        new ProbContext:
           def sample[T <: Tuple, V](
               s: SampleStatement[T, V]
           ): Tensor[T, V] =

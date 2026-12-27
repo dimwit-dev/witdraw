@@ -2,81 +2,88 @@ package witdraw
 package marginal
 
 import dimwit.*
-import witdraw.repeat.{ItemContext, ItemTransform, ItemTransforms, Plate}
-import scala.collection.mutable
+import dimwit.tensortree.TensorTree
 
-/** Runs `model` with the given discrete sites summed out: the model's
-  * distribution becomes the marginal distribution of its other sites, e.g.
-  * `p(theta, x) = sum_z p(theta, z, x)`. Inference needs to know nothing:
-  * [[witdraw.inference.Latent]] finds the other sites, and NUTS, MAP or Laplace work on the
-  * posterior `p(theta | x)`.
+/** The program `model` with the given discrete sites summed out: it samples
+  * the other sites, from their marginal distribution, e.g.
+  * `p(theta, x) = sum_z p(theta, z, x)`. It is an ordinary program, so
+  * inference needs to know nothing: [[witdraw.inference.Latent]] finds the other sites, and
+  * NUTS, MAP or Laplace work on the posterior `p(theta | x)`.
   * {{{
-  * val posterior = Latent.discover:
-  *   marginalize(SwitchPoint):
-  *     observe(Disasters := counts)(model(years))
+  * def posterior(using ProbContext) = observe(Disasters := counts)(model(years))
+  *
+  * val latent = Latent.discover(marginalize(SwitchPoint)(posterior))
+  * val chain = NUTS.adapt(latent, warmupKey, latent.init).sample(key, 1000)
   * }}}
   *
-  * The model's result still holds the sites summed out: each is drawn from its
-  * exact conditional posterior given the other sites, `p(z | theta, x)`. So the
-  * samples of a chain hold draws of the joint posterior,
-  * `p(theta, z | x) = p(theta | x) p(z | theta, x)`, and a forward run draws
-  * from the model as before.
+  * The program returns nothing: the model's result may hold the sites summed
+  * out, which have no value here. To get them back, or to read the model's
+  * result, use [[sampleLast]].
   *
   * A site summed out must have finitely many values, which must not depend on
   * the other sites: a `DiscreteUniform` with fixed bounds, a `Categorical` or a
   * `Bernoulli`. Outside plates, it must be scalar, and every log-density
   * evaluation runs the model once for each of its values, or each combination
   * of values of several sites. A site of a [[witdraw.repeat.Plate]] is summed out in every
-  * item, from its value in one item: N items with K values each cost K runs,
-  * not K^N, as the items are independent.
+  * item: N items with K values each cost K runs, not K^N, as the items are
+  * independent. So only sites of the same item may depend on it: e.g. the
+  * label of a data point is used for that data point only.
   *
-  * The model can still be conditioned on a site summed out from outside, e.g.
-  * a model that sums out its own site, used with that site observed. An
-  * observation outside the block wins: the site is then observed, not summed
-  * out.
-  * {{{
-  * observe(SwitchPoint := Tensor0(40)):
-  *   marginalize(SwitchPoint)(model)     // SwitchPoint is observed
-  * }}}
-  *
-  * It is an error to give a site twice, a site the model never samples, or a
-  * site observed inside the block, which contradicts summing it out. A value
-  * summed out in a plate must stay in its item: e.g. the label of a data point
-  * is used for that data point only.
+  * It is an error to give a site twice, a site the model never samples, a site
+  * that has a value, e.g. an observed one, or a site of a plate that a site
+  * outside the plate depends on.
   */
-def marginalize[A](sites: SiteDef[?, ?]*)(model: ProbProg[A])(using outer: ProbContext): A =
+def marginalize(sites: SiteDef[?, ?]*)(model: ProbProg[Any])(using ProbContext): Unit =
+  checkDistinct("marginalize", sites)
+  withoutSites(sites.toList)(model)
+
+/** Gets back the sites summed out for inference with [[marginalize]]: at each
+  * draw of a chain, it draws them from their exact posterior given the
+  * parameters and the data.
+  * {{{
+  * val samples = chain.samplesOf(key, sampleLast(SwitchPoint)(posterior))
+  * samples.map(_.switchpoint)
+  * }}}
+  * Together, these are draws from the joint posterior,
+  * `p(theta, z | x) = p(theta | x) p(z | theta, x)`.
+  *
+  * It is the program `model` with the given discrete sites sampled last, each
+  * from its distribution given all other sites. The distribution of all sites
+  * together is that of the model, written in another order, e.g.
+  * `p(theta, x) p(z | theta, x)` for `p(theta) p(z) p(x | theta, z)`, and the
+  * result is the model's. The order matters because a run draws each site
+  * given only the sites before it: in `model`, `z` comes before the data `x`,
+  * and would be drawn without regard to them.
+  *
+  * The sites must be such that [[marginalize]] can sum them out.
+  */
+def sampleLast[A](sites: SiteDef[?, ?]*)(model: ProbProg[A])(using ProbContext): A =
+  checkDistinct("sampleLast", sites)
+  withSitesLast(sites.toList)(model)
+
+/** `model` with the sites summed out one after the other, the last one first. */
+private def withoutSites(sites: List[SiteDef[?, ?]])(model: ProbProg[Any])(using outer: ProbContext): Unit =
+  sites match
+    case Nil       => model
+    case z :: rest => SumOut(z, withoutSites(rest)(model), outer).sendSites()
+
+/** `p(others) p(z | others) p(rest | z, others)`: the first site with the rest
+  * summed out, and then the rest, given the values so far.
+  */
+private def withSitesLast[A](sites: List[SiteDef[?, ?]])(model: ProbProg[A])(using outer: ProbContext): A =
+  sites match
+    case Nil       => model
+    case z :: rest =>
+      val values = SumOut(z, withoutSites(rest)(model), outer).sendSitesAndZ()
+      // the sites in values have been sent out already
+      withSitesLast(rest)(model)(using
+        new ProbContext:
+          def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] =
+            values.get(statement.site) match
+              case Some(v) => TensorTree.tensor[T, V](using statement.site.labels).fromPyTree(v)
+              case None    => outer.sample(statement)
+      )
+
+private def checkDistinct(name: String, sites: Seq[SiteDef[?, ?]]): Unit =
   for (site, n) <- sites.groupMapReduce(identity)(_ => 1)(_ + _) if n > 1 do
-    throw IllegalArgumentException(s"Site '${site.name}' is marginalized more than once in the same marginalize.")
-  val (inPlates, outsidePlates) = sites.partition(plateOf(_).isDefined)
-  val asked = mutable.Set.empty[SiteDef[?, ?]]
-
-  // statements pass as they are; a site of a plate is summed out in the code
-  // of every item, which the plate asks for
-  val handler = new Handler(outer):
-    def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] = outer.sample(statement)
-
-    override def ask[R](query: Query[R]): R = query match
-      case ItemTransforms(plate) =>
-        val mine = inPlates.filter(plateOf(_).exists(_ eq plate))
-        asked ++= mine
-        outer.ask(query) ++ mine.map(z =>
-          new ItemTransform:
-            def apply[B](body: ItemContext ?=> B): ItemContext ?=> B = SumOut.inItem(z)(body)
-        )
-      case _ => outer.ask(query)
-
-  val result = outsidePlates.foldRight[ProbProg[A]](model)((z, m) => sumOut(z)(m))(using handler)
-  for site <- inPlates if !asked.contains(site) do
-    throw IllegalArgumentException(
-      s"Site '${site.name}' is marginalized, but the model never repeats its plate " +
-        s"'${plateOf(site).get.path.mkString(".")}'."
-    )
-  result
-
-/** The plate `site` is declared in, directly or in a model inside it. */
-private def plateOf(site: SiteDef[?, ?]): Option[Plate[?]] =
-  Iterator
-    .iterate(Option(site.scope))(_.flatMap(_.parentScope))
-    .takeWhile(_.isDefined)
-    .flatten
-    .collectFirst { case p: Plate[?] => p }
+    throw IllegalArgumentException(s"Site '${site.name}' is given more than once in the same $name.")

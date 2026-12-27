@@ -14,7 +14,7 @@ import scala.concurrent.duration.Duration
 import io.github.quafadas.plots.SetupVegaBrowser.{*, given}
 import witdraw.plots.TracePlot.tracePlot
 import witdraw.inference.Summary.summary
-import witdraw.marginal.marginalize
+import witdraw.marginal.{marginalize, sampleLast}
 
 /** The coal mining disasters switchpoint model, after the PyMC example "Coal
   * mining disasters": the yearly number of disasters in the UK from 1851 to
@@ -25,8 +25,8 @@ import witdraw.marginal.marginalize
   * discrete switchpoint with a Metropolis step. Here, `marginalize` sums it
   * out, which is exact as it takes only 111 values, and inference uses
   * `p(rates, switchpoint | data) = p(rates | data) p(switchpoint | rates, data)`:
-  * NUTS samples `p(rates | data)`, and the result of every draw holds a
-  * switchpoint drawn from `p(switchpoint | rates, data)`, which is exact too.
+  * NUTS samples `p(rates | data)`, and `sampleLast` then draws a switchpoint
+  * from `p(switchpoint | rates, data)` for every draw, which is exact too.
   */
 object CoalMining:
 
@@ -103,10 +103,9 @@ object CoalMining:
     val counts = Tensor1(Axis[Year]).fromArray(observed.map(_._1).toArray)
 
     // NUTS on p(rates | data), with the switchpoint summed out
-    val posterior =
-      Latent.discover:
-        marginalize(SwitchPoint):
-          observe(Disasters := counts)(coalMining(observedYears))
+    def observedModel(using ProbContext) =
+      observe(Disasters := counts)(coalMining(observedYears))
+    val posterior = Latent.discover(marginalize(SwitchPoint)(observedModel))
     println(s"latent sites: ${posterior.sites.map(_.name).mkString(", ")}")
 
     val numChains = 4
@@ -127,9 +126,10 @@ object CoalMining:
       s"NUTS divergences: ${chains.map(_.numDivergent).sum} / ${numChains * numDraws}"
     )
 
-    // the result of every draw holds a switchpoint drawn from
-    // p(switchpoint | rates, data)
-    tracePlot(chains)(s =>
+    // the model's results, with a switchpoint drawn from
+    // p(switchpoint | rates, data) for every draw
+    val withSwitchpoint = posterior.resultOf(sampleLast(SwitchPoint)(observedModel))
+    tracePlot(chains)(using withSwitchpoint)(s =>
       (
         switchpoint = s.switchpoint.asFloat32,
         earlyRate = s.earlyRate,
@@ -137,7 +137,7 @@ object CoalMining:
       )
     ).plot()
     println(
-      summary(chains)(s =>
+      summary(chains)(using withSwitchpoint)(s =>
         (
           switchpoint = s.switchpoint.asFloat32,
           earlyRate = s.earlyRate,
@@ -147,7 +147,7 @@ object CoalMining:
     )
 
     // the posterior of the switchpoint: the frequencies of its draws
-    val drawn = chains.flatMap(_.samples.map(_.switchpoint.item))
+    val drawn = chains.flatMap(_.samples(using withSwitchpoint).map(_.switchpoint.item))
     val switchpointPosterior = years.map(y => drawn.count(_ == y).toFloat / drawn.size)
     println("most likely switchpoints (last year of the early rate):")
     for (year, p) <- years.zip(switchpointPosterior).sortBy(-_._2).take(5)

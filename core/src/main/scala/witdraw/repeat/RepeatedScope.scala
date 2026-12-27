@@ -121,13 +121,21 @@ trait RepeatedScope[L](using val axisLabel: Label[L]) extends AddsAxis[L]:
     ): Distribution[L *: T, V] =
       given Labels[T] = site.labels
       val whole = TensorTree.tensor[L *: T, V]
-      new Distribution[L *: T, V]:
+      new PerEntry[L, T, V]:
         def sample(k: Random.Key): Tensor[L *: T, V] =
           val keys = TensorTree.tensor[Tuple1[L], Random.Key].toPyTree(k.splitToTensor(extent))
           whole.fromPyTree(runEntries(before, Target.Draw(site, keys.as[py.Dynamic]))._1.target)
 
-        def logProb(x: Tensor[L *: T, V]): Tensor0[LogProb] =
+        def logProbs(x: Tensor[L *: T, V]): Tensor1[L, Float32] =
           val xs = whole.toPyTree(x).as[py.Dynamic]
-          val perEntry = TensorTree.tensor[Tuple1[L], Float32]
+          TensorTree.tensor[Tuple1[L], Float32]
             .fromPyTree(runEntries(before, Target.Score(site, xs))._1.target)
-          LogProb(perEntry.sum)
+
+/** The distribution of a site of a [[RepeatedScope]], all repetitions stacked
+  * along `L`, which also gives the log-density of each repetition: e.g. to
+  * sum out a site of a plate, the items are treated one by one.
+  */
+private[witdraw] abstract class PerEntry[L: Label, T <: Tuple, V](using Labels[L *: T]) extends Distribution[L *: T, V]:
+  /** The log-density of each repetition; [[logProb]] is their sum. */
+  def logProbs(x: Tensor[L *: T, V]): Tensor1[L, Float32]
+  final def logProb(x: Tensor[L *: T, V]): Tensor0[LogProb] = LogProb(logProbs(x).sum)
