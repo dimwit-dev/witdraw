@@ -83,6 +83,43 @@ class MarkovSuite extends munit.FunSuite:
     val e = intercept[Exception](ForwardSampler.run(Random.Key(2))(late.apply))
     assert(e.getMessage.contains("reads the previous value of 'late.step.Z'"), e.getMessage)
 
+  /** Two walks in one chain, the second drawn towards the first: a_t ~
+    * N(a_{t-1}, 1), b_t ~ N(b_{t-1} + a_t, 2).
+    */
+  object pair extends Model:
+    object step extends Markov[Time], Model:
+      object A extends Site[Tensor0[Float32]]
+      object B extends Site[Tensor0[Float32]]
+
+    def apply(n: Int)(using ProbContext) =
+      step.chain(Axis[Time] -> n)(
+        first =
+          val a = step.A ~ Normal(0f, 1f)
+          (a = a, b = step.B ~ Normal(a, Tensor0(2f)))
+        ,
+        next =
+          val a = step.A ~ Normal(step.prev(step.A), Tensor0(1f))
+          (a = a, b = step.B ~ Normal(step.prev(step.B) + a, Tensor0(2f)))
+      )
+
+  test("every site of a step may read its own previous value"):
+    val as = Array(0.3f, -0.5f, 0.4f, 1.9f)
+    val bs = Array(1.1f, 0.2f, -0.7f, 0.6f)
+    def path(xs: Array[Float]) = Tensor1(Axis[Time]).fromArray(xs)
+    val (r, score) = ModelScorer.runWithResult(observe(pair.step.A := path(as), pair.step.B := path(bs))(pair(4)))
+    val byHand = normalLogPdf(as(0), 0, 1) + normalLogPdf(bs(0), as(0), 2) +
+      (1 until 4).map(t => normalLogPdf(as(t), as(t - 1), 1) + normalLogPdf(bs(t), bs(t - 1) + as(t), 2)).sum
+    assertEqualsDouble(score.item.toDouble, byHand, 1e-4)
+    assertEquals(r.a.toArray.toSeq, as.toSeq)
+    assertEquals(r.b.toArray.toSeq, bs.toSeq)
+    // drawn forwards, too, and scored at the draw
+    val draw = ForwardSampler.run(Random.Key(6))(pair(4))
+    val (da, db) = (draw.a.toArray, draw.b.toArray)
+    val drawScore = ModelScorer.run(observe(pair.step.A := draw.a, pair.step.B := draw.b)(pair(4)))
+    val drawByHand = normalLogPdf(da(0), 0, 1) + normalLogPdf(db(0), da(0), 2) +
+      (1 until 4).map(t => normalLogPdf(da(t), da(t - 1), 1) + normalLogPdf(db(t), db(t - 1) + da(t), 2)).sum
+    assertEqualsDouble(drawScore.item.toDouble, drawByHand, 1e-4)
+
   test("first and next must sample the same sites"):
     object uneven extends Model:
       object step extends Markov[Time], Model:

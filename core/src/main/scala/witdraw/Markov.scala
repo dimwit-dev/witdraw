@@ -79,9 +79,10 @@ trait Markov[L] extends RepeatedScope[L]:
   /** The value of `site` in the previous step. */
   def prev[T <: Tuple, V](site: SiteDef[T, V])(using c: NextContext): Tensor[T, V] = c.previous(site)
 
-  /** One call of [[chain]]: its steps, run one after the other, the first
-    * on its own and the others in a `scan`, each seeing the values of the
-    * previous step.
+  /** One call of [[chain]]: its steps, each seeing the values of the
+    * previous step. Drawing runs them one after the other, as a step needs
+    * the draw before it. Scoring, and the result once all sites have values,
+    * runs them all at once: every step's previous values are known.
     */
   private final class Steps[A](
       extent: AxisExtent[L],
@@ -93,9 +94,10 @@ trait Markov[L] extends RepeatedScope[L]:
 
     def run(): py.Dynamic = sendAll(Some(outTree)).result
 
-    /** The steps, one after the other, with the sites in `fixed` set to
-      * their values: the first step on its own, as it gives the sites a step
-      * samples, which the steps after it pass on, and the others in a `scan`.
+    /** The steps, with the sites in `fixed` set to their values: the first
+      * step on its own, as it gives the sites a step samples, and the others
+      * under `vmap`, if the previous values they may read are known, or else
+      * in a `scan`, each step passing its values on to the next.
       */
     protected def runEntries(
         fixed: Map[SiteDef[?, ?], py.Dynamic],
@@ -127,10 +129,12 @@ trait Markov[L] extends RepeatedScope[L]:
 
       if extent.size == 1 then (Out(Steps.withAxis(out0)), firstUnknown)
       else
-        // a step may read the previous value of the target, and of the sites
-        // with a value: the sites sent out before the target
-        def checkOrder(site: SiteDef[?, ?]): Unit = targetSite match
-          case Some(t) if site != t && !fixedSites.contains(site) =>
+        // up to the target, a step may read the previous value of the target,
+        // and of the sites with a value: the sites sent out before the target.
+        // What it reads after the target does not matter: nothing asked for
+        // depends on it
+        def checkOrder(site: SiteDef[?, ?], run: EntryRun): Unit = targetSite match
+          case Some(t) if site != t && !fixedSites.contains(site) && !run.values.contains(t) =>
             throw IllegalArgumentException(
               s"Site '${t.name}' reads the previous value of '${site.name}', which the chain samples after it. " +
                 s"A step may read the previous value of a site sampled before it in the step, or of itself; " +
@@ -139,46 +143,74 @@ trait Markov[L] extends RepeatedScope[L]:
           case _ => ()
 
         var nextUnknown: Option[Unknown] = scala.None
-        val body = (carry: Jax.PyDynamic, x: Jax.PyDynamic) =>
-          OnError.traceStack:
-            val run = EntryRun(
-              py.None.as[py.Dynamic],
-              Some(TensorTree.tensor[EmptyTuple, Int32].fromPyTree(x.bracketAccess(0))),
-              fixedSites,
-              x.bracketAccess(1),
-              target,
-              x.bracketAccess(2),
-              u => nextUnknown = Some(u)
+        // one step after the first, from its inputs `x` and the previous value
+        // of each of the `stepSites`
+        def runNext(x: Jax.PyDynamic, previousOf: Int => py.Dynamic): (EntryRun, py.Dynamic) =
+          val run = EntryRun(
+            py.None.as[py.Dynamic],
+            Some(TensorTree.tensor[EmptyTuple, Int32].fromPyTree(x.bracketAccess(0))),
+            fixedSites,
+            x.bracketAccess(1),
+            target,
+            x.bracketAccess(2),
+            u => nextUnknown = Some(u)
+          )
+          val context = new Handler(outer) with NextContext:
+            def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] = run.sample(statement)
+            override def ask[R](query: Query[R]): R = run.ask(query)
+            private[witdraw] def previous[T <: Tuple, V](site: SiteDef[T, V]): Tensor[T, V] =
+              checkOrder(site, run)
+              stepSites.indexOf(site) match
+                case -1 =>
+                  throw IllegalArgumentException(
+                    s"The next step reads the previous value of '${site.name}', which the first step does not sample."
+                  )
+                case i => TensorTree.tensor[T, V](using site.labels).fromPyTree(previousOf(i))
+          val out = run.output(resultOf(next(context)))
+          if run.values.keys.toSet != stepSites.toSet then
+            throw IllegalArgumentException(
+              s"The first and the next steps of chain '${path.mkString(".")}' sample different sites: " +
+                s"${stepSites.map(_.name).mkString(", ")} and ${run.values.keys.map(_.name).mkString(", ")}."
             )
-            val context = new Handler(outer) with NextContext:
-              def sample[T <: Tuple, V](statement: SampleStatement[T, V]): Tensor[T, V] = run.sample(statement)
-              override def ask[R](query: Query[R]): R = run.ask(query)
-              private[witdraw] def previous[T <: Tuple, V](site: SiteDef[T, V]): Tensor[T, V] =
-                checkOrder(site)
-                stepSites.indexOf(site) match
-                  case -1 =>
-                    throw IllegalArgumentException(
-                      s"The next step reads the previous value of '${site.name}', which the first step does not sample."
-                    )
-                  case i => TensorTree.tensor[T, V](using site.labels).fromPyTree(carry.bracketAccess(i))
-            val out = run.output(resultOf(next(context)))
-            if run.values.keys.toSet != stepSites.toSet then
-              throw IllegalArgumentException(
-                s"The first and the next steps of chain '${path.mkString(".")}' sample different sites: " +
-                  s"${stepSites.map(_.name).mkString(", ")} and ${run.values.keys.map(_.name).mkString(", ")}."
-              )
-            tuple(Seq(tuple(stepSites.map(run.values).toPythonCopy), out).toPythonCopy)
+          (run, out)
 
         val rest = py.Dynamic.global.slice(1, py.None)
-        val xs = tuple(
-          Seq(
-            Jax.jnp.arange(1, extent.size),
-            Steps.from(fixedAll, rest),
-            Steps.from(targetData, rest)
-          ).toPythonCopy
+        val inputs = Seq[py.Any](
+          Jax.jnp.arange(1, extent.size),
+          Steps.from(fixedAll, rest),
+          Steps.from(targetData, rest)
         )
-        val carry0 = tuple(stepSites.map(run0.values).toPythonCopy)
-        val outRest = Jax.jax_helper.scan(body, carry0, xs).bracketAccess(1)
+        val previousKnown = target match
+          case Target.None        => firstUnknown.isEmpty
+          case Target.Draw(_, _)  => false
+          case Target.Score(_, _) => true
+
+        val outRest =
+          if previousKnown then
+            // every site's values at the steps before; none for a site after
+            // the target, for which any value will do: that of the first step
+            val allButLast = py.Dynamic.global.slice(py.None, -1)
+            val previous = stepSites.map: site =>
+              if targetSite.contains(site) then Some(Steps.from(targetData, allButLast))
+              else fixed.get(site).map(Steps.from(_, allButLast))
+            val body = (x: Jax.PyDynamic) =>
+              OnError.traceStack:
+                runNext(
+                  x,
+                  i =>
+                    if previous(i).isDefined then x.bracketAccess(3).bracketAccess(i)
+                    else run0.values(stepSites(i)).as[py.Dynamic]
+                )._2
+            val previousAll = tuple(previous.map(p => p.getOrElse(py.None): py.Any).toPythonCopy)
+            Jax.jax_helper.vmap(body, 0)(tuple((inputs :+ previousAll).toPythonCopy))
+          else
+            val body = (carry: Jax.PyDynamic, x: Jax.PyDynamic) =>
+              OnError.traceStack:
+                val (run, out) = runNext(x, i => carry.bracketAccess(i))
+                tuple(Seq(tuple(stepSites.map(run.values).toPythonCopy), out).toPythonCopy)
+            val carry0 = tuple(stepSites.map(run0.values).toPythonCopy)
+            Jax.jax_helper.scan(body, carry0, tuple(inputs.toPythonCopy)).bracketAccess(1)
+
         if firstUnknown.map(_.site) != nextUnknown.map(_.site) then
           throw IllegalArgumentException(
             s"The first and the next steps of chain '${path.mkString(".")}' sample the sites in different orders: " +

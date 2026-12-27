@@ -21,7 +21,8 @@ import scala.collection.mutable
   *
   * Two things differ between the runners:
   *   - how the entries are run, [[runEntries]]: all at once, under vmap, see
-  *     [[Vmapped]], or one after the other, under scan, for a chain; each
+  *     [[Vmapped]], or, to draw the steps of a chain, one after the other,
+  *     under scan; each
   *     with the context it promises its code, around an [[EntryRun]]
   *   - how the entries are combined into the site sent out, [[send]]: the
   *     items of a plate, or the steps of a chain, are stacked, each with

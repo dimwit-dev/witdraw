@@ -18,52 +18,38 @@ object AR1:
       sigma: Tensor0[Float32]
   )
 
-  class AR1Likelihood(
-      alpha: Tensor0[Float32],
-      beta: Tensor0[Float32],
-      sigma: Tensor0[Float32],
-      n: Int,
-      y0: Tensor0[Float32] = Tensor0(0f)
-  ) extends MultivariateDistribution[Time, Float32]:
-
-    override def logProb(y: Tensor1[Time, Float32]): Tensor0[LogProb] =
-      val len = y.shape(Axis[Time])
-      val yLag = y.select(Axis[Time].at(0 until len - 1)) // y[1 .. N-1]
-      val yLead = y.select(Axis[Time].at(1 until len)) // y[2 .. N]
-      Normal.isotropic(alpha +! (beta *! yLag), sigma).logProb(yLead)
-
-    override def sample(key: Key): Tensor1[Time, Float32] =
-      val values = key
-        .split(n - 1)
-        .scanLeft(y0) { (yPrev, k) =>
-          // all scalars here, so plain + / * (not the broadcasting +! / *!)
-          Normal.isotropic(alpha + beta * yPrev, sigma).sample(k)
-        }
-      stack(values, Axis[Time]) // length 1 + (n - 1) = n
-
-  /** The AR(1) model: priors on alpha, beta and sigma, and the series y. */
+  /** The AR(1) model: every value depends linearly on the one before it,
+    * {{{
+    * y_t ~ Normal(alpha + beta * y_(t-1), sigma)
+    * }}}
+    * As in the Stan model, the first value, `y0`, is not modelled but given:
+    * the sites are the values after it.
+    */
   object ar1 extends Model:
     object Alpha extends Site[Tensor0[Float32]] // intercept
     object Beta extends Site[Tensor0[Float32]] // autoregressive coefficient
     object Sigma extends Site[Tensor0[Float32]] // innovation scale (> 0)
-    object Y extends Site[Tensor1[Time, Float32]] // the full observed series
+    object step extends Markov[Time], Model:
+      object Y extends Site[Tensor0[Float32]] // the value at one time
 
-    private def samplePriors(using ProbContext) =
-      val alpha = Alpha ~ Normal(Tensor0(0f), Tensor0(100f))
-      val beta = Beta ~ Normal(Tensor0(0f), Tensor0(100f))
-      val sigma = Sigma ~ HalfCauchy(Tensor0(0f), Tensor0(25f))
-      (alpha = alpha, beta = beta, sigma = sigma)
-
+    /** The `n` values after `y0`. */
     def apply(n: Int, y0: Tensor0[Float32] = Tensor0(0f))(using ProbContext) =
-      val ps = samplePriors
-      val y = Y ~ AR1Likelihood(ps.alpha, ps.beta, ps.sigma, n, y0)
-      (alpha = ps.alpha, beta = ps.beta, sigma = ps.sigma, y = y)
+      val alpha = Alpha ~ Normal(0f, 100f)
+      val beta = Beta ~ Normal(0f, 100f)
+      val sigma = Sigma ~ HalfCauchy(0f, 25f)
+      val path = step.chain(Axis[Time] -> n)(
+        first = (y = step.Y ~ Normal(alpha + beta * y0, sigma)),
+        next = (y = step.Y ~ Normal(alpha + beta * step.prev(step.Y), sigma))
+      )
+      (alpha = alpha, beta = beta, sigma = sigma, y = path.y)
 
-    /** The model conditioned on an observed series — the idiomatic entry point
-      * for inference.
+    /** The model conditioned on an observed series, given its first value: the
+      * idiomatic entry point for inference.
       */
     def observed(y: Tensor1[Time, Float32])(using ProbContext) =
-      observe(Y := y)(apply(y.shape(Axis[Time])))
+      val n = y.shape(Axis[Time])
+      observe(step.Y := y.select(Axis[Time].at(1 until n))):
+        apply(n - 1, y0 = y.select(Axis[Time].at(0)))
 
     /** The latent sites of the model observed on `y`. `sigma` stays positive, as
       * `Latent` reads off its HalfCauchy prior.
@@ -73,29 +59,38 @@ object AR1:
 
     // -- Generative helpers -------------------------------------------------
 
-    /** Roll the recursion forward for fixed parameters (e.g. posterior draws) —
-      * useful for forecasting from the tail of an observed series.
+    /** A series of `n` values that starts with `y0`, for fixed parameters (e.g.
+      * posterior draws): useful for forecasting from the tail of an observed
+      * series.
       */
     def simulate(params: AR1Params, n: Int, y0: Tensor0[Float32])(
         key: Key
     ): Tensor1[Time, Float32] =
-      AR1Likelihood(params.alpha, params.beta, params.sigma, n, y0).sample(key)
+      val r = ForwardSampler.run(key):
+        observe(Alpha := params.alpha, Beta := params.beta, Sigma := params.sigma):
+          apply(n - 1, y0)
+      startingWith(y0, r.y)
 
+    /** Parameters from their priors, and a series of `n` values that starts
+      * with `y0`.
+      */
     def generate(n: Int, y0: Tensor0[Float32] = Tensor0(0f))(
         key: Key
     ): (params: AR1Params, path: Tensor1[Time, Float32]) =
-      val r = ForwardSampler.run(key)(apply(n, y0))
-      (params = (alpha = r.alpha, beta = r.beta, sigma = r.sigma), path = r.y)
+      val r = ForwardSampler.run(key)(apply(n - 1, y0))
+      (params = (alpha = r.alpha, beta = r.beta, sigma = r.sigma), path = startingWith(y0, r.y))
+
+    private def startingWith(y0: Tensor0[Float32], rest: Tensor1[Time, Float32]) =
+      concatenate(stack(Seq(y0), Axis[Time]), rest, Axis[Time])
 
   // -- Runnable example --------------------------------------------------
 
   /** Plot a handful of simulated AR(1) paths:
     *
-    *   - four "free" draws from the process — no data, `ar1.Y` left free so
-    *     [[ForwardSampler]] rolls the recursion forward from the process mean;
-    *   - one path whose initial value `y[1]` is *observed* far from the mean
-    *     (the Stan model likewise conditions on `y[1]`), which then relaxes
-    *     back toward it.
+    *   - four "free" draws from the process, started at the process mean;
+    *   - one path whose given first value `y[1]` is far from the mean (the
+    *     Stan model likewise conditions on `y[1]`), which then relaxes back
+    *     toward it.
     *
     * Opens the plots in the desktop browser.
     */
