@@ -380,7 +380,7 @@ e.g. the posterior mean of $\beta$, $\frac{1}{S}\sum_s \beta^{(s)}$:
 
 ```scala
 posterior.beta.mean(Axis[Draw])
-// res9: Tensor[Tuple1[Feature], Float32] = [-1.4950398  1.9781525]
+// res9: Tensor[Tuple1[Feature], Float32] = [-1.4950397  1.9781526]
 ```
 
 ### Checking the result
